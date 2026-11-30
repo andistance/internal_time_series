@@ -87,13 +87,54 @@ sudo ln -sT "{local_base_path}/models" /mnt/wangchenglong/models
 另外，检查你下载的VersaPRM这个模型的 checkpoint 文件夹中的 `adapter_config.json`，**将其中的 `base_model_name_or_path` 设为 `/mnt/wangchenglong/models/Llama-PRM800K`（如果你已经设置了软链接将 `{local_base_path}/models` 指向了`/mnt/wangchenglong/models` ）或 `{local_base_path}/models/Llama-PRM800K`（ `{local_base_path}` 为你实际存放模型的 `models` 文件夹的上一级目录）**，让 VersaPRM 使用刚下载的本地基座模型。
 
 **（7）开始评测**
+
+确保GPU的配置和当前服务器上可用的GPU编号一致，每个命令的DP和TP策略最好保持不变。
+
 ```bash
 bash internal_time_series/scripts/bash/run_step_eval.sh
 ```
-运行前按服务器实际情况检查脚本中的 GPU 配置。脚本中被注释掉的评测命令不会执行，需要测试时再取消对应行的注释。
+脚本中被注释掉的评测命令不会执行，需要测试时再取消对应行的注释。
 评测结果保存在下面的 `metrics.json` 中：
 ```text
 internal_time_series/results/eval/best_of_n_prms/Qwen3-8B/{对应数据集}_steps_40960/{对应PRM名}_steps/metrics.json
+```
+
+#### 1.2.2 不同phase划分下的40960长度Best-of-N评测（最新）
+
+本节分别测试 `12_0.4`、`12_1.2`、`16_0.8` 三组划分配置。先完成 1.2.1 中的模型、checkpoint 和旧实验结果下载，并设置好模型软链接。下面的命令都在 `internal_time_series` 仓库的上一级目录运行。
+
+**（1）复制旧实验中可复用的文件**
+
+先运行这三个脚本，把原来 `{数据集名}_12_0.8` 目录中的可复用文件，分别复制到三组测试各自的目录中。
+```bash
+python internal_time_series/scripts/copy_transformer_output_dir_12_0.4_40960.py
+python internal_time_series/scripts/copy_transformer_output_dir_12_1.2_40960.py
+python internal_time_series/scripts/copy_transformer_output_dir_16_0.8_40960.py
+```
+**（2）生成AIME和MATH的steps.jsonl**
+
+每组先用 Transformer 打分，生成该组 AIME 和 MATH 的 `steps.jsonl`，后面的六个 PRM 会用到这些文件。
+确保GPU的配置和当前服务器上可用的GPU编号一致，每个命令的DP和TP策略最好保持不变。
+```bash
+bash internal_time_series/scripts/bash/run_original_12_0.4_40960_math_transformer_generation.sh
+bash internal_time_series/scripts/bash/run_original_12_1.2_40960_math_transformer_generation.sh
+bash internal_time_series/scripts/bash/run_original_16_0.8_40960_math_transformer_generation.sh
+```
+**（3）把其他数据集的中间结果复制到六个PRM目录**
+
+完成上一步后，每组再运行对应的复制脚本，把其他数据集可复用的中间结果放到六个 PRM 的评测文件夹中。
+```bash
+python internal_time_series/scripts/copy_prm_output_dir_12_0.4_40960.py
+python internal_time_series/scripts/copy_prm_output_dir_12_1.2_40960.py
+python internal_time_series/scripts/copy_prm_output_dir_16_0.8_40960.py
+```
+**（4）运行六个PRM的评测**
+
+确保GPU的配置和当前服务器上可用的GPU编号一致，每个命令的DP和TP策略最好保持不变。
+```bash
+bash internal_time_series/scripts/bash/run_original_12_0.4_40960_phase_eval.sh
+bash internal_time_series/scripts/bash/run_original_12_1.2_40960_phase_eval.sh
+bash internal_time_series/scripts/bash/run_original_16_0.8_40960_phase_eval.sh
 ```
 ---
 
