@@ -101,12 +101,13 @@ internal_time_series/results/eval/best_of_n_prms/Qwen3-8B/{对应数据集}_step
 
 #### 1.2.2 不同phase划分下的40960长度Best-of-N评测（最新）
 
-本节分别测试 `12_0.4`、`12_1.2`、`16_0.8` 三组划分配置。先完成 1.2.1 中的模型、checkpoint 和旧实验结果下载，并设置好模型软链接。下面的命令都在 `internal_time_series` 仓库的上一级目录运行。
+本节分别测试 `8_0.8`、`12_0.4`、`12_1.2`、`16_0.8` 四组划分配置。先完成 1.2.1 中的模型、checkpoint 和旧实验结果下载，并设置好模型软链接。下面的命令都在 `internal_time_series` 仓库的上一级目录运行。
 
 **（1）复制旧实验中可复用的文件**
 
-先运行这三个脚本，把原来 `{数据集名}_12_0.8` 目录中的可复用文件，分别复制到三组测试各自的目录中。
+先运行这四个脚本，把原来 `{数据集名}_12_0.8` 目录中的可复用文件，分别复制到四组测试各自的目录中。
 ```bash
+python internal_time_series/scripts/copy_transformer_output_dir_8_0.8_40960.py
 python internal_time_series/scripts/copy_transformer_output_dir_12_0.4_40960.py
 python internal_time_series/scripts/copy_transformer_output_dir_12_1.2_40960.py
 python internal_time_series/scripts/copy_transformer_output_dir_16_0.8_40960.py
@@ -116,6 +117,7 @@ python internal_time_series/scripts/copy_transformer_output_dir_16_0.8_40960.py
 每组先用 Transformer 打分，生成该组 AIME 和 MATH 的 `steps.jsonl`，后面的六个 PRM 会用到这些文件。
 确保GPU的配置和当前服务器上可用的GPU编号一致，每个命令的DP和TP策略最好保持不变。
 ```bash
+bash internal_time_series/scripts/bash/run_original_8_0.8_40960_math_transformer_generation.sh
 bash internal_time_series/scripts/bash/run_original_12_0.4_40960_math_transformer_generation.sh
 bash internal_time_series/scripts/bash/run_original_12_1.2_40960_math_transformer_generation.sh
 bash internal_time_series/scripts/bash/run_original_16_0.8_40960_math_transformer_generation.sh
@@ -124,6 +126,7 @@ bash internal_time_series/scripts/bash/run_original_16_0.8_40960_math_transforme
 
 完成上一步后，每组再运行对应的复制脚本，把其他数据集可复用的中间结果放到六个 PRM 的评测文件夹中。
 ```bash
+python internal_time_series/scripts/copy_prm_output_dir_8_0.8_40960.py
 python internal_time_series/scripts/copy_prm_output_dir_12_0.4_40960.py
 python internal_time_series/scripts/copy_prm_output_dir_12_1.2_40960.py
 python internal_time_series/scripts/copy_prm_output_dir_16_0.8_40960.py
@@ -132,6 +135,7 @@ python internal_time_series/scripts/copy_prm_output_dir_16_0.8_40960.py
 
 确保GPU的配置和当前服务器上可用的GPU编号一致，每个命令的DP和TP策略最好保持不变。
 ```bash
+bash internal_time_series/scripts/bash/run_original_8_0.8_40960_phase_eval.sh
 bash internal_time_series/scripts/bash/run_original_12_0.4_40960_phase_eval.sh
 bash internal_time_series/scripts/bash/run_original_12_1.2_40960_phase_eval.sh
 bash internal_time_series/scripts/bash/run_original_16_0.8_40960_phase_eval.sh
