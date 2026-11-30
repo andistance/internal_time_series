@@ -1,6 +1,6 @@
 # 推理轨迹数据构造
 
-使用完整的 **40,315 条题库**，当前采用 `0.12_500_16384` 配置，用 Qwen3-8B 补全约 3000 条数据（三批实际合计 3024 条）。文件名中的样本范围从 1 开始编号；不设置 `--limit`。训练步骤另行安排。
+当前实验：测试六个 PRM 在 `40960` 长度下，按 step 划分的 Best-of-N 效果。先下载模型和旧实验中可复用的中间结果，再按 1.2.1 的步骤运行评测。数据构造相关说明保留在 1.3～1.5，历史实验流程见 README 备份。
 
 ## 1. 安装、运行与使用说明
 
@@ -22,131 +22,79 @@ cd ..
 
 清单固定了 `torch==2.6.0+cu118`，额外索引用于下载该构建，见 [PyTorch 安装说明](https://docs.pytorch.org/get-started/previous-versions/)。CUDA 12.2 描述的是服务器环境，不会自动改变清单中的包版本；PyTorch 与 vLLM 的 CUDA 构建仍需匹配。这里未实际安装或验证目标服务器环境。
 
-### 1.2 手动修改路径和 GPU 配置，再运行实验
+### 1.2 PRM评测准备与运行
 
-**先修改模型路径。** 用编辑器打开要运行的 `scripts/bash/build_data_*.sh`，将每条生成命令和每条 Monte Carlo 标注命令中的 `--model_path` 改成这台服务器的模型目录：
+下面在 Linux 服务器上操作，使用 1.1 中准备好的 Python 环境。所有命令都写成单行，按顺序运行即可。
 
-| 脚本里的原值 | 手动替换为，例如 |
-| --- | --- |
-| `/mnt/wangchenglong/models/Qwen3-8B` | `/srv/models/Qwen3-8B` |
-| `/mnt/wangchenglong/models/DeepSeek-R1-Distill-Qwen-1.5B` | `/srv/models/DeepSeek-R1-Distill-Qwen-1.5B` |
-| `/mnt/wangchenglong/models/Qwen3.8-27B` | `/srv/models/Qwen3.8-27B` |
+#### 1.2.1 测试各PRM在40960长度下的step划分Best-of-N效果
 
-填写保存模型配置、tokenizer 和权重的**目录**，不是某个权重文件。生成与标注两处都要改；sharded 清单里的五条标注命令也都要改。当前脚本中依赖原服务器的绝对路径就是这三种模型路径。
+本次使用 Qwen3-8B 生成回答，按 step 划分，再用六个 PRM 分别打分，比较 Best-of-N 的效果。生成长度和上下文长度均设置为 `40960`。先准备模型和旧实验结果，再启动评测。
 
-其他路径以 `internal_time_series/` 开头，只要从仓库上一级目录运行，可以保持不变。若将数据或日志另放到其他磁盘，手动同步修改各步骤的输入、输出和 `--work_dir`，让下一步读取上一步实际生成的文件。代码、题库与模型都需要在服务器上准备好。
+**（1）登录 ModelScope**
 
-**接着设置 GPU：先理解 DP 和 TP。**
-
-- **DP（数据并行）**：每组保存一份完整模型，不同组处理不同题目或标注任务。DP 越多，能同时处理的独立任务越多。
-- **TP（张量并行）**：同一份模型拆到多张卡上协同运行，用于单卡放不下模型或当前运行预算的情况。
-- **DP+TP**：同时运行多组模型，每组内部再用多张卡做 TP。
-
-本项目用分组字符串表示它们：**分号 `;` 分开 DP 组，逗号 `,` 连接同组 TP 卡**。生成命令使用 `--gpus`，标注命令使用 `--gpu_groups`，每组卡数必须与 `--tensor_parallel_size` 一致；DP 数量就是组数，不另传 DP 数量参数。例如同一台 6 卡服务器：
-
-| 运行方式 | 生成命令中填写 | 标注命令中填写 | 实际含义 |
-| --- | --- | --- | --- |
-| 纯 DP | `--tensor_parallel_size 1 --gpus "0;1;2;3;4;5"` | `--tensor_parallel_size 1 --gpu_groups "0;1;2;3;4;5"` | DP=6、TP=1，每张卡各处理自己的任务 |
-| 纯 TP | `--tensor_parallel_size 2 --gpus "0,1"` | `--tensor_parallel_size 2 --gpu_groups "0,1"` | DP=1、TP=2，只用卡 0、1 共同运行一份模型 |
-| DP+TP | `--tensor_parallel_size 2 --gpus "0,1;2,3;4,5"` | `--tensor_parallel_size 2 --gpu_groups "0,1;2,3;4,5"` | DP=3、TP=2，三组同时处理任务，每组用两张卡 |
-
-如果是 8 卡纯 DP，将分组字符串写为 `"0;1;2;3;4;5;6;7"`；8 卡做 DP=4、TP=2，则写为 `"0,1;2,3;4,5;6,7"`。引号要保留，卡号只代表本机 GPU。
-
-**本实验使用 H100 时，建议优先 TP=1、每张 GPU 一个 DP。** 单卡显存能容纳 Qwen3-8B 及当前上下文、并发预算时，独立副本可以同时处理更多任务，并省去 TP 通信，通常更适合提高整批数据的吞吐，参见 [vLLM 并行策略说明](https://docs.vllm.ai/en/stable/configuration/optimization/#parallelism-strategies)。
-
-#### 1.2.1 采用0.12_500_16384，用Qwen3-8B补全3000条数据（最新）
-
-**在运行之前，还是要根据1.2的提示先修改模型路径和GPU配置**，之后按顺序运行下面三个脚本，采用 `0.12_500_16384` 配置，用 Qwen3-8B 补全约 3000 条数据。每个脚本依次完成推理轨迹生成与 phase 划分、判题和整份 Monte Carlo 标注：
-
-```bash
-# Qwen3-8B 生成第 1009～2016 条，共 1008 条。
-bash -e internal_time_series/scripts/bash/build_data_1009-2016_samples_0.12_500_Qwen3-8B.sh
-
-# Qwen3-8B 生成第 2017～3024 条，共 1008 条。
-bash -e internal_time_series/scripts/bash/build_data_2017-3024_samples_0.12_500_Qwen3-8B.sh
-
-# Qwen3-8B 生成第 4033～5040 条，共 1008 条。
-bash -e internal_time_series/scripts/bash/build_data_4033-5040_samples_0.12_500_Qwen3-8B.sh
-```
-
-`bash -e` 会在脚本中的命令失败后停止。每批 1008 条，三批实际合计 3024 条，分别对应第 1009～2016、2017～3024、4033～5040 题，分别是 `Qwen3-8B/shard1_total40`、`Qwen3-8B/shard2_total40` 和 `Qwen3-8B/shard4_total40`。三份脚本均采用 `adaptive` 划分算法，`--high_entropy_ratio 0.12 --target_phase_tokens 500`；生成与标注的 `--max_tokens`、`--max_model_len` 均为 `16384`。
-
-#### 1.2.2 合并数据并训练模型
-
-把下面七份已完成 Monte Carlo 标注的 `steps_labeled.jsonl` 合并起来，共 **6048 条**，对应第 1～5040、6049～7056 题。以下命令都在仓库上一级目录运行，按文件目前的位置选择一种方式即可。
-
-| 文件路径 | 条数 |
-| --- | ---: |
-| `internal_time_series/data/train/deepscaler_phases_0.12_500_16384/Qwen3-8B/shard0_total80/steps_labeled.jsonl` | 504 |
-| `internal_time_series/data/train/deepscaler_phases_0.12_500_16384/Qwen3-8B/shard1_total80/steps_labeled.jsonl` | 504 |
-| `internal_time_series/data/train/deepscaler_phases_0.12_500_16384/Qwen3-8B/shard1_total40/steps_labeled.jsonl` | 1008 |
-| `internal_time_series/data/train/deepscaler_phases_0.12_500_16384/Qwen3-8B/shard2_total40/steps_labeled.jsonl` | 1008 |
-| `internal_time_series/data/train/deepscaler_phases_0.12_500_16384/Qwen3-8B/shard3_total40/steps_labeled.jsonl` | 1008 |
-| `internal_time_series/data/train/deepscaler_phases_0.12_500_16384/Qwen3-8B/shard4_total40/steps_labeled.jsonl` | 1008 |
-| `internal_time_series/data/train/deepscaler_phases_0.12_500_16384/Qwen3-8B/shard6_total40/steps_labeled.jsonl` | 1008 |
-
-**（1）如果七个文件仍在原来位置**
-
-直接运行下面的脚本。它会先检查文件和条数，全部符合要求后再合并。
-```bash
-python internal_time_series/build_data/5_merge_qwen3_8b_0.12_500_16384_steps.py
-```
-
-**（2）如果七个文件已经不在原来的位置**
-
-在任意位置新建一个 `merge` 文件夹，例如：
-```bash
-mkdir -p /srv/data/merge
-```
-把这七份标注文件复制进去，保留现在的文件名，不用改名。文件夹里只放这次要合并的七个 JSONL 文件。复制好后，运行下面的命令，把 `/srv/data/merge` 换成你的实际路径：
-```bash
-python internal_time_series/build_data/5_merge_step_labeled_jsonls.py --folder /srv/data/merge --output internal_time_series/data/train/deepscaler_phases_0.12_500_16384/Qwen3-8B/steps_labeled_1-5040_6049-7056.jsonl
-```
-脚本会读取文件夹里的所有 JSONL 文件，按文件名排序后合并，数字按大小排序。合并时保留原有的标注内容。运行时会打印合并顺序和总条数，完成后应为 **6048 条**。
-
-**两种方式都会将合并后的文件保存到internal_time_series/data/train/deepscaler_phases_0.12_500_16384/Qwen3-8B/steps_labeled_1-5040_6049-7056.jsonl中**，已有同名结果会被覆盖。
-
-**训练模型**
-
-合并完成后，在仓库上一级目录运行：
-```bash
-CUDA_VISIBLE_DEVICES=0,1,2,3 python internal_time_series/scripts/1_train_transformer_regress_phase_correctness_on_multi_dim_multi_source_trajectories_with_hybrid_loss_kford_tp.py --input_files internal_time_series/data/train/deepscaler_phases_0.12_500_16384/Qwen3-8B/steps_labeled_1-5040_6049-7056.jsonl --source_names Qwen3-8B --sampling_strategy proportional --selection_metric loss --loss_aggregation original --use_group_kfold --num_folds 5 --d_model 384 --nhead 12 --num_layers 8 --dim_feedforward 1536 --max_len 4096 --transformer_type causal --weight_decay 1e-3 --output_dir internal_time_series/results/train/phase_adaptive_predict/0.12_500_16384/Qwen3-8B/Qwen3-8B_deepscaler6000_transformer_prob_multi_dim_causal_hybrid_a0.8_p0.2_l8_h12_d384_dffn1536_r0.25_2e-6_b4 --dropout 0.25 --lr 2e-6 --batch_size 4 --gpu_groups "0;1;2;3" --tensor_parallel_size 1
-```
-#### 1.2.3 Best-of-N评测
-
-训练完成后，先下载旧测试的中间结果，再复制到本次实验目录，最后启动评测。以下命令都在仓库上一级目录运行。
-
-**（1）下载旧测试的中间结果**
-如果还没有 `modelscope` 命令，先[安装 ModelScope](https://github.com/modelscope/modelscope)：
+如果还没有安装 ModelScope，先运行：
 ```bash
 python -m pip install modelscope
 ```
-
-下载下面 11 个测试集的旧结果，文件会保存在 `internal_time_series/results/eval/best_of_n_prms/Qwen3-8B/` 下：
+之后，登录 ModelScope 以访问私有仓库，把下面的占位符换成你自己的 token：
 ```bash
-modelscope download --dataset andistance/internal_time_series --local_dir internal_time_series --include "results/eval/best_of_n_prms/Qwen3-8B/aime_0.12_500_16384/Qwen3-8B_deepscaler5000_transformer_prob_multi_dim_causal_hybrid_a0.8_p0.2_l8_h12_d384_dffn1536_5000_r0.25_1e-6_b1/*" "results/eval/best_of_n_prms/Qwen3-8B/calendar_0.12_500_16384/Qwen3-8B_deepscaler5000_transformer_prob_multi_dim_causal_hybrid_a0.8_p0.2_l8_h12_d384_dffn1536_5000_r0.25_1e-6_b1/*" "results/eval/best_of_n_prms/Qwen3-8B/causal_judgement_0.12_500_16384/Qwen3-8B_deepscaler5000_transformer_prob_multi_dim_causal_hybrid_a0.8_p0.2_l8_h12_d384_dffn1536_5000_r0.25_1e-6_b1/*" "results/eval/best_of_n_prms/Qwen3-8B/gpqa_diamond_0.12_500_16384/Qwen3-8B_deepscaler5000_transformer_prob_multi_dim_causal_hybrid_a0.8_p0.2_l8_h12_d384_dffn1536_5000_r0.25_1e-6_b1/*" "results/eval/best_of_n_prms/Qwen3-8B/logical_deduction_five_objects_0.12_500_16384/Qwen3-8B_deepscaler5000_transformer_prob_multi_dim_causal_hybrid_a0.8_p0.2_l8_h12_d384_dffn1536_5000_r0.25_1e-6_b1/*" "results/eval/best_of_n_prms/Qwen3-8B/math_0.12_500_16384/Qwen3-8B_deepscaler5000_transformer_prob_multi_dim_causal_hybrid_a0.8_p0.2_l8_h12_d384_dffn1536_5000_r0.25_1e-6_b1/*" "results/eval/best_of_n_prms/Qwen3-8B/meeting_0.12_500_16384/Qwen3-8B_deepscaler5000_transformer_prob_multi_dim_causal_hybrid_a0.8_p0.2_l8_h12_d384_dffn1536_5000_r0.25_1e-6_b1/*" "results/eval/best_of_n_prms/Qwen3-8B/temporal_sequences_0.12_500_16384/Qwen3-8B_deepscaler5000_transformer_prob_multi_dim_causal_hybrid_a0.8_p0.2_l8_h12_d384_dffn1536_5000_r0.25_1e-6_b1/*" "results/eval/best_of_n_prms/Qwen3-8B/tracking_shuffled_objects_five_objects_0.12_500_16384/Qwen3-8B_deepscaler5000_transformer_prob_multi_dim_causal_hybrid_a0.8_p0.2_l8_h12_d384_dffn1536_5000_r0.25_1e-6_b1/*" "results/eval/best_of_n_prms/Qwen3-8B/trip_0.12_500_16384/Qwen3-8B_deepscaler5000_transformer_prob_multi_dim_causal_hybrid_a0.8_p0.2_l8_h12_d384_dffn1536_5000_r0.25_1e-6_b1/*" "results/eval/best_of_n_prms/Qwen3-8B/web_of_lies_0.12_500_16384/Qwen3-8B_deepscaler5000_transformer_prob_multi_dim_causal_hybrid_a0.8_p0.2_l8_h12_d384_dffn1536_5000_r0.25_1e-6_b1/*"
+modelscope login --token "你的ModelScope_token"
 ```
-**（2）把可复用的中间结果复制到本次实验目录**
+**（2）下载六个PRM和Llama-PRM800K**
 
-运行下面的脚本，把旧实验的生成结果和 token 置信度、熵文件复制到本次 6000 条训练数据对应的评测目录：
+把下面每条命令的 `--local_dir "{local_base_path}"` 都换成你想保存模型的真实绝对路径。例如填 `/data/prm`，Qwen2.5-Math-PRM-7B 就会下载到 `/data/prm/models/Qwen2.5-Math-PRM-7B/`。
+VersaPRM 是在 Llama-PRM800K 上训练的 LoRA，两个都要下载，因此这里一共是七条下载命令。
+```bash
+modelscope download --dataset andistance/internal_time_series --local_dir "{local_base_path}" --include "models/Qwen2.5-Math-PRM-7B/**"
+modelscope download --dataset andistance/internal_time_series --local_dir "{local_base_path}" --include "models/Qwen-2.5-7B-FoVer-PRM-2026/**"
+modelscope download --dataset andistance/internal_time_series --local_dir "{local_base_path}" --include "models/VersaPRM/**"
+modelscope download --dataset andistance/internal_time_series --local_dir "{local_base_path}" --include "models/RLHFlow-PRM-Deepseek-8B/**"
+modelscope download --dataset andistance/internal_time_series --local_dir "{local_base_path}" --include "models/RLHFlow-PRM-Mistral-8B/**"
+modelscope download --dataset andistance/internal_time_series --local_dir "{local_base_path}" --include "models/math-shepherd-mistral-7b-prm/**"
+modelscope download --dataset andistance/internal_time_series --local_dir "{local_base_path}" --include "models/Llama-PRM800K/**"
+```
+**（3）下载评测需要的Transformer checkpoint**
+
+这次虽然只评测六个 PRM baseline，但评测程序仍会检查 Bash 中指定的 Transformer checkpoint 是否存在。先把命令行切换到 `internal_time_series` 仓库的上一级目录，再运行下面的命令，将该 checkpoint 下载到对应的位置。
+```bash
+modelscope download --dataset andistance/internal_time_series --local_dir internal_time_series --include "results/train/phase_predict/Qwen3-8B/transformer_prob_multi_dim_causal_hybrid_a0.8_p0.2_l8_h12_d384_dffn1536_5000_r0.25_1e-6_b1/**"
+```
+**（4）下载旧实验中可复用的中间结果**
+
+下载完成后，旧结果会保存在 `internal_time_series/results/eval/best_of_n_prms/Qwen3-8B/` 下各数据集的 `_12_0.8` 目录中。
+```bash
+modelscope download --dataset andistance/internal_time_series --local_dir internal_time_series --include "results/eval/best_of_n_prms/Qwen3-8B/aime_12_0.8/Qwen3-8B_deepscaler5000_transformer_prob_multi_dim_causal_hybrid_a0.8_p0.2_l8_h12_d384_dffn1536_5000_r0.25_1e-6_b1/**" "results/eval/best_of_n_prms/Qwen3-8B/calendar_12_0.8/Qwen3-8B_deepscaler5000_transformer_prob_multi_dim_causal_hybrid_a0.8_p0.2_l8_h12_d384_dffn1536_5000_r0.25_1e-6_b1/**" "results/eval/best_of_n_prms/Qwen3-8B/causal_judgement_12_0.8/Qwen3-8B_deepscaler5000_transformer_prob_multi_dim_causal_hybrid_a0.8_p0.2_l8_h12_d384_dffn1536_5000_r0.25_1e-6_b1/**" "results/eval/best_of_n_prms/Qwen3-8B/gpqa_diamond_12_0.8/Qwen3-8B_deepscaler5000_transformer_prob_multi_dim_causal_hybrid_a0.8_p0.2_l8_h12_d384_dffn1536_5000_r0.25_1e-6_b1/**" "results/eval/best_of_n_prms/Qwen3-8B/logical_deduction_five_objects_12_0.8/Qwen3-8B_deepscaler5000_transformer_prob_multi_dim_causal_hybrid_a0.8_p0.2_l8_h12_d384_dffn1536_5000_r0.25_1e-6_b1/**" "results/eval/best_of_n_prms/Qwen3-8B/math_12_0.8/Qwen3-8B_deepscaler5000_transformer_prob_multi_dim_causal_hybrid_a0.8_p0.2_l8_h12_d384_dffn1536_5000_r0.25_1e-6_b1/**" "results/eval/best_of_n_prms/Qwen3-8B/meeting_12_0.8/Qwen3-8B_deepscaler5000_transformer_prob_multi_dim_causal_hybrid_a0.8_p0.2_l8_h12_d384_dffn1536_5000_r0.25_1e-6_b1/**" "results/eval/best_of_n_prms/Qwen3-8B/temporal_sequences_12_0.8/Qwen3-8B_deepscaler5000_transformer_prob_multi_dim_causal_hybrid_a0.8_p0.2_l8_h12_d384_dffn1536_5000_r0.25_1e-6_b1/**" "results/eval/best_of_n_prms/Qwen3-8B/tracking_shuffled_objects_five_objects_12_0.8/Qwen3-8B_deepscaler5000_transformer_prob_multi_dim_causal_hybrid_a0.8_p0.2_l8_h12_d384_dffn1536_5000_r0.25_1e-6_b1/**" "results/eval/best_of_n_prms/Qwen3-8B/trip_12_0.8/Qwen3-8B_deepscaler5000_transformer_prob_multi_dim_causal_hybrid_a0.8_p0.2_l8_h12_d384_dffn1536_5000_r0.25_1e-6_b1/**" "results/eval/best_of_n_prms/Qwen3-8B/web_of_lies_12_0.8/Qwen3-8B_deepscaler5000_transformer_prob_multi_dim_causal_hybrid_a0.8_p0.2_l8_h12_d384_dffn1536_5000_r0.25_1e-6_b1/**"
+```
+**（5）把中间结果复制到本次评测目录**
+
+先运行下面的脚本，创建各数据集的 `{数据集名}_steps_40960` 目录，并把可复用的生成结果和 token 置信度、熵文件复制到其中的 `Qwen3-8B_deepscaler5000_transformer_prob_multi_dim_causal_hybrid_a0.8_p0.2_l8_h12_d384_dffn1536_5000_r0.25_1e-6_b1` 文件夹。
+```bash
+python internal_time_series/scripts/copy_transformer_output_dir.py
+```
+再运行下面的脚本，把这些文件复制到同一数据集目录下的六个 PRM 文件夹中，供评测断点续跑时使用。
 ```bash
 python internal_time_series/scripts/copy_prm_output_dir.py
 ```
-复用的是 `.bon_generation.jsonl` 和 `.bon_token_entropies.jsonl` 这两类文件；不同测试脚本的文件名和存放位置略有区别，复制脚本会自动识别。后续评测会从这些结果继续运行，省去重复生成和计算熵的时间。复制脚本只需运行一次，目标文件已存在时会提示并停止。
+**（6）设置模型软链接**
 
-**（3）设置指向 /mnt/wangchenglong/models/Qwen3-8B 的模型软链接**
-
-把下面的 `/srv/models/Qwen3-8B` 换成你实际存放模型的绝对路径，再运行。如果 `/mnt/wangchenglong/models/Qwen3-8B` 已经指向正确的模型目录，可以跳过这一步。
+让脚本通过 `/mnt/wangchenglong/models` 访问你实际存放模型的 `{local_base_path}/models`。把下面的 `{local_base_path}` 换成第（2）步使用的真实绝对路径：
 ```bash
-sudo mkdir -p /mnt/wangchenglong/models
-sudo ln -s /srv/models/Qwen3-8B /mnt/wangchenglong/models/Qwen3-8B
+sudo mkdir -p /mnt/wangchenglong
+sudo ln -sT "{local_base_path}/models" /mnt/wangchenglong/models
 ```
-**（4）启动 Best-of-N 评测**
-```bash
-bash internal_time_series/scripts/bash/test_transformer_best_of_n_Qwen3-8B_deepscaler6000_on_Qwen3-8B.sh
-```
-脚本已开启断点续跑。当前会同时使用 GPU 0～10，运行前按服务器实际情况调整脚本中的 GPU 编号。终端会打印每个测试集的日志位置。
+如果 `/mnt/wangchenglong/models` 已经是实际的模型目录，或软链接已经指向正确的位置，就跳过上面的创建命令。这个目录里还需要有评测用的 `Qwen3-8B` 模型。
 
+另外，检查你下载的VersaPRM这个模型的 checkpoint 文件夹中的 `adapter_config.json`，**将其中的 `base_model_name_or_path` 设为 `/mnt/wangchenglong/models/Llama-PRM800K`（如果你已经设置了软链接将 `{local_base_path}/models` 指向了`/mnt/wangchenglong/models` ）或 `{local_base_path}/models/Llama-PRM800K`（ `{local_base_path}` 为你实际存放模型的 `models` 文件夹的上一级目录）**，让 VersaPRM 使用刚下载的本地基座模型。
+
+**（7）开始评测**
+```bash
+bash internal_time_series/scripts/bash/run_step_eval.sh
+```
+运行前按服务器实际情况检查脚本中的 GPU 配置。脚本中被注释掉的评测命令不会执行，需要测试时再取消对应行的注释。
+评测结果保存在下面的 `metrics.json` 中：
+```text
+internal_time_series/results/eval/best_of_n_prms/Qwen3-8B/{对应数据集}_steps_40960/{对应PRM名}_steps/metrics.json
+```
 ---
 
 > **实验运行顺序到此结束。以下内容用于按需理解、修改或恢复命令，不是需要接着执行的任务。**

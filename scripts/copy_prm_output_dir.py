@@ -3,17 +3,17 @@ import shutil
 
 # 可以填写多个指定文件夹。
 BASE_DIRS = [
-    Path("internal_time_series/results/eval/best_of_n_prms/Qwen3-8B/aime_0.12_500_16384"),
-    Path("internal_time_series/results/eval/best_of_n_prms/Qwen3-8B/calendar_0.12_500_16384"),
-    Path("internal_time_series/results/eval/best_of_n_prms/Qwen3-8B/causal_judgement_0.12_500_16384"),
-    Path("internal_time_series/results/eval/best_of_n_prms/Qwen3-8B/gpqa_diamond_0.12_500_16384"),
-    Path("internal_time_series/results/eval/best_of_n_prms/Qwen3-8B/logical_deduction_five_objects_0.12_500_16384"),
-    Path("internal_time_series/results/eval/best_of_n_prms/Qwen3-8B/math_0.12_500_16384"),
-    Path("internal_time_series/results/eval/best_of_n_prms/Qwen3-8B/meeting_0.12_500_16384"),
-    Path("internal_time_series/results/eval/best_of_n_prms/Qwen3-8B/temporal_sequences_0.12_500_16384"),
-    Path("internal_time_series/results/eval/best_of_n_prms/Qwen3-8B/tracking_shuffled_objects_five_objects_0.12_500_16384"),
-    Path("internal_time_series/results/eval/best_of_n_prms/Qwen3-8B/trip_0.12_500_16384"),
-    Path("internal_time_series/results/eval/best_of_n_prms/Qwen3-8B/web_of_lies_0.12_500_16384"),
+    Path("internal_time_series/results/eval/best_of_n_prms/Qwen3-8B/aime_steps_40960"),
+    Path("internal_time_series/results/eval/best_of_n_prms/Qwen3-8B/calendar_steps_40960"),
+    Path("internal_time_series/results/eval/best_of_n_prms/Qwen3-8B/causal_judgement_steps_40960"),
+    Path("internal_time_series/results/eval/best_of_n_prms/Qwen3-8B/gpqa_diamond_steps_40960"),
+    Path("internal_time_series/results/eval/best_of_n_prms/Qwen3-8B/logical_deduction_five_objects_steps_40960"),
+    Path("internal_time_series/results/eval/best_of_n_prms/Qwen3-8B/math_steps_40960"),
+    Path("internal_time_series/results/eval/best_of_n_prms/Qwen3-8B/meeting_steps_40960"),
+    Path("internal_time_series/results/eval/best_of_n_prms/Qwen3-8B/temporal_sequences_steps_40960"),
+    Path("internal_time_series/results/eval/best_of_n_prms/Qwen3-8B/tracking_shuffled_objects_five_objects_steps_40960"),
+    Path("internal_time_series/results/eval/best_of_n_prms/Qwen3-8B/trip_steps_40960"),
+    Path("internal_time_series/results/eval/best_of_n_prms/Qwen3-8B/web_of_lies_steps_40960"),
 ]
 
 SOURCE_FOLDER = (
@@ -21,14 +21,14 @@ SOURCE_FOLDER = (
 )
 
 TARGET_FOLDERS = [
-    "Qwen3-8B_deepscaler6000_0.12_500_16384_transformer_prob_multi_dim_causal_hybrid_a0.8_p0.2_l8_h12_d384_dffn1536_r0.25_2e-6_b4",
+    #"Qwen3-8B_deepscaler6000_0.12_500_16384_transformer_prob_multi_dim_causal_hybrid_a0.8_p0.2_l8_h12_d384_dffn1536_r0.25_2e-6_b4",
 
-    #"Qwen2.5-Math-PRM-7B_phases",
-    #"Qwen-2.5-7B-FoVer-PRM-2026_phases",
-    #"VersaPRM_phases",
-    #"RLHFlow-PRM-Deepseek-8B_phases",
-    #"RLHFlow-PRM-Mistral-8B_phases",
-    #"Math-Shepherd-PRM-7B_phases",
+    "Qwen2.5-Math-PRM-7B_steps",
+    "Qwen-2.5-7B-FoVer-PRM-2026_steps",
+    "VersaPRM_steps",
+    "RLHFlow-PRM-Deepseek-8B_steps",
+    "RLHFlow-PRM-Mistral-8B_steps",
+    "Math-Shepherd-PRM-7B_steps",
 ]
 
 CACHE_LAYOUTS = [
