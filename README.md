@@ -1,6 +1,6 @@
 # 推理轨迹数据构造
 
-当前实验：测试六个 PRM 在 `40960` 长度下，按 step 划分的 Best-of-N 效果。先下载模型和旧实验中可复用的中间结果，再按 1.2.1 的步骤运行评测。数据构造相关说明保留在 1.3～1.5，历史实验流程见 README 备份。
+当前实验包括六个 PRM 在 `40960` 长度下的 Best-of-N 评测，以及自适应划分下不同训练方式的分析。PRM 评测流程见 1.2，自适应划分的分析实验见 1.3，构造训练数据代码的参数说明见第 2 节，历史实验流程见 README 备份。
 
 ## 1. 安装、运行与使用说明
 
@@ -140,17 +140,148 @@ bash internal_time_series/scripts/bash/run_original_12_0.4_40960_phase_eval.sh
 bash internal_time_series/scripts/bash/run_original_12_1.2_40960_phase_eval.sh
 bash internal_time_series/scripts/bash/run_original_16_0.8_40960_phase_eval.sh
 ```
+### 1.3 自适应划分的分析实验（最新）
+
+开始实验前，先从仓库上一级目录更新 GitHub 的 `main` 分支代码：
+
+```bash
+git -C internal_time_series pull --ff-only origin main
+```
+
+本节使用的代码包括三份训练 Python、`scripts/copy_prm_output_dir.py`、四份评测 Bash，以及 `scripts/3_best_of_n_via_phases_scores_qwen.py` 和它依赖的共享评测模块、数据集适配代码。请完整更新仓库，以同步训练头加载、缓存复用和自适应划分逻辑。训练数据、模型、checkpoint 和评测缓存需另行准备，位置见下文命令。
+
+#### 1.3.1 不同训练方式的分析实验
+
+本节使用同一份自适应划分训练数据，比较两种二分类训练方式，以及回归任务中不同混合损失权重的效果。下面在 Linux 服务器上使用 1.1 中的 Python 环境，所有命令都在 `internal_time_series` 仓库的上一级目录运行。运行前，确保训练数据 `internal_time_series/data/train/deepscaler_phases_0.12_500_16384/Qwen3-8B/steps_labeled_1-5040_6049-7056.jsonl` 已准备好。
+
+命令中的 `CUDA_VISIBLE_DEVICES=16`～`19` 分别指定单张 GPU，请按服务器实际可用的 GPU 编号调整。四组实验保持相同的输入数据、模型规模、学习率和批大小，均启用 5 折 GroupKFold，并按验证损失选择 checkpoint；每组使用独立的输出目录。
+
+**（1）使用二分类头进行二分类训练**
+
+这条命令把原来的正确率回归任务改为硬标签二分类任务，使用二分类头输出两个类别的 logits，再通过 softmax 得到正类概率。训练时，Monte Carlo 正确率为 `0` 的标签映射为 `0`，非零标签映射为 `1`，不是按 `0.5` 划分标签。
+
+```bash
+CUDA_VISIBLE_DEVICES=16 python internal_time_series/scripts/1_train_transformer_predict_hard_phase_correctness_on_multi_dim_multi_source_trajectories_with_hybrid_loss_kford_binary_classification_head.py --input_files internal_time_series/data/train/deepscaler_phases_0.12_500_16384/Qwen3-8B/steps_labeled_1-5040_6049-7056.jsonl --source_names Qwen3-8B --sampling_strategy proportional --selection_metric loss --loss_aggregation original --use_group_kfold --num_folds 5 --d_model 384 --nhead 12 --num_layers 8 --dim_feedforward 1536 --max_len 4096 --transformer_type causal --weight_decay 1e-3 --output_dir internal_time_series/results/train/phase_adaptive_predict/0.12_500_16384/Qwen3-8B/transformer_prob_multi_dim_causal_hybrid_hard_label_classification_head_l8_h12_d384_dffn1536_6000_r0.25_2e-6_b4 --dropout 0.25 --lr 2e-6 --batch_size 4
+```
+
+**（2）使用标量头进行二分类训练**
+
+这条命令使用相同的硬标签规则，但将输出头换成标量头：每个 step 输出一个 logit，通过 sigmoid 得到正类概率。它仍然是二分类任务，用于与上面的二分类头比较。
+
+```bash
+CUDA_VISIBLE_DEVICES=17 python internal_time_series/scripts/1_train_transformer_predict_hard_phase_correctness_on_multi_dim_multi_source_trajectories_with_hybrid_loss_kford_scalar_value_head.py --input_files internal_time_series/data/train/deepscaler_phases_0.12_500_16384/Qwen3-8B/steps_labeled_1-5040_6049-7056.jsonl --source_names Qwen3-8B --sampling_strategy proportional --selection_metric loss --loss_aggregation original --use_group_kfold --num_folds 5 --d_model 384 --nhead 12 --num_layers 8 --dim_feedforward 1536 --max_len 4096 --transformer_type causal --weight_decay 1e-3 --output_dir internal_time_series/results/train/phase_adaptive_predict/0.12_500_16384/Qwen3-8B/transformer_prob_multi_dim_causal_hybrid_hard_label_scalar_head_l8_h12_d384_dffn1536_6000_r0.25_2e-6_b4 --dropout 0.25 --lr 2e-6 --batch_size 4
+```
+
+**（3）将回归任务的混合损失权重改为 `0.5 / 0.5` 并训练**
+
+下面两组实验保留正确率回归任务，只调整绝对值损失和成对排序损失的权重。`HYBRID_ABSOLUTE_WEIGHT` 控制预测正确率与 Monte Carlo 正确率之间的 MSE 损失，`HYBRID_PAIRWISE_WEIGHT` 控制同一轨迹中不同位置之间的成对排序损失。
+
+先打开实际运行的回归脚本：
+
+```text
+internal_time_series/scripts/1_train_transformer_regress_phase_correctness_on_multi_dim_multi_source_trajectories_with_hybrid_loss_kford.py
+```
+
+注意：`..._kford.py` 和 `..._kford_tp.py` 各自定义损失权重。下面的命令运行的是不带 `_tp` 的脚本，因此必须修改上面的文件；仅修改 `_tp.py` 不会改变下面实验的权重。
+
+找到以下两个常量（中间还有其他权重常量，只修改这两项）：
+
+```python
+HYBRID_ABSOLUTE_WEIGHT = 0.8
+HYBRID_PAIRWISE_WEIGHT = 0.2
+```
+
+将它们改为以下数值并保存，其他权重保持不变：
+
+```python
+HYBRID_ABSOLUTE_WEIGHT = 0.5
+HYBRID_PAIRWISE_WEIGHT = 0.5
+```
+
+然后运行下面的命令，以相同权重组合绝对值损失与成对排序损失，结果保存到名称含 `a0.5_p0.5` 的独立目录。目录名仅用于区分实验，实际权重由脚本中的常量决定。
+
+```bash
+CUDA_VISIBLE_DEVICES=18 python internal_time_series/scripts/1_train_transformer_regress_phase_correctness_on_multi_dim_multi_source_trajectories_with_hybrid_loss_kford.py --input_files internal_time_series/data/train/deepscaler_phases_0.12_500_16384/Qwen3-8B/steps_labeled_1-5040_6049-7056.jsonl --source_names Qwen3-8B --sampling_strategy proportional --selection_metric loss --loss_aggregation original --use_group_kfold --num_folds 5 --d_model 384 --nhead 12 --num_layers 8 --dim_feedforward 1536 --max_len 4096 --transformer_type causal --weight_decay 1e-3 --output_dir internal_time_series/results/train/phase_adaptive_predict/0.12_500_16384/Qwen3-8B/Qwen3-8B_6000_transformer_prob_multi_dim_causal_hybrid_a0.5_p0.5_l8_h12_d384_dffn1536_r0.25_2e-6_b4 --dropout 0.25 --lr 2e-6 --batch_size 4
+```
+
+**（4）将回归任务的混合损失权重改为 `0.2 / 0.8` 并训练**
+
+等上一条训练命令运行完成后，在同一个 `..._kford.py` 文件中将两个常量改为以下数值并保存：
+
+```python
+HYBRID_ABSOLUTE_WEIGHT = 0.2
+HYBRID_PAIRWISE_WEIGHT = 0.8
+```
+
+再运行下面的命令，提高成对排序损失的相对权重，结果保存到名称含 `a0.2_p0.8` 的独立目录，用于分析损失权重配比对训练效果的影响。
+
+```bash
+CUDA_VISIBLE_DEVICES=19 python internal_time_series/scripts/1_train_transformer_regress_phase_correctness_on_multi_dim_multi_source_trajectories_with_hybrid_loss_kford.py --input_files internal_time_series/data/train/deepscaler_phases_0.12_500_16384/Qwen3-8B/steps_labeled_1-5040_6049-7056.jsonl --source_names Qwen3-8B --sampling_strategy proportional --selection_metric loss --loss_aggregation original --use_group_kfold --num_folds 5 --d_model 384 --nhead 12 --num_layers 8 --dim_feedforward 1536 --max_len 4096 --transformer_type causal --weight_decay 1e-3 --output_dir internal_time_series/results/train/phase_adaptive_predict/0.12_500_16384/Qwen3-8B/Qwen3-8B_6000_transformer_prob_multi_dim_causal_hybrid_a0.2_p0.8_l8_h12_d384_dffn1536_r0.25_2e-6_b4 --dropout 0.25 --lr 2e-6 --batch_size 4
+```
+
+**（5）恢复默认损失权重**
+
+等上述消融实验运行完成后，将同一个回归脚本中的两个常量恢复为原来的数值并保存，避免下次训练误用本次消融设置：
+
+```python
+HYBRID_ABSOLUTE_WEIGHT = 0.8
+HYBRID_PAIRWISE_WEIGHT = 0.2
+```
+
+四组实验的模型、指标和预测结果分别保存在各自 `--output_dir` 中，可查看 `metrics.json`、`cross_validation_metrics.csv` 和 `best_model.pt`。比较时注意二分类与回归任务的标签及损失定义不同，不能直接用不同训练目标下的损失数值判断哪种方式更好。
+
+**（6）为四个 checkpoint 的评测复制可复用的中间结果**
+
+完成训练后，先在服务器上准备好四个训练输出目录中的 `best_model.pt` 和 `metrics.json`，再从仓库上一级目录运行：
+
+```bash
+python internal_time_series/scripts/copy_prm_output_dir.py
+```
+
+这条命令从 11 个 `{数据集名}_0.12_500_16384` 目录下的 `Qwen3-8B_deepscaler5000_transformer_prob_multi_dim_causal_hybrid_a0.8_p0.2_l8_h12_d384_dffn1536_5000_r0.25_1e-6_b1` 文件夹中，复制已有生成结果（含 token 置信度）和 token 熵缓存，供四个 checkpoint 复用同一批候选回答。运行前，这些源目录中需要已有完整的两类缓存；脚本只复制缓存，不下载或生成源文件。
+
+目标目录与下面四份 Bash 中的 `--output_dir` 或 `--bon_output_dir` 一致，共 11 个数据集、每个数据集 4 个 checkpoint 目录。不同评测入口使用的缓存路径如下，脚本会自动识别源目录的布局，并保留相对路径：
+
+| 评测入口 | 复制的生成缓存 | 复制的 token 熵缓存 |
+| --- | --- | --- |
+| AIME、MATH 独立评测 | `.generation_tmp.jsonl` | `.token_entropies.jsonl` |
+| NaturalPlan（calendar、meeting、trip） | `.staging/.bon_generation.jsonl` | `.bon_token_entropies.jsonl` |
+| GPQA、BBH 的 transformer_bon | `.bon_generation.jsonl` | `.bon_token_entropies.jsonl` |
+
+每个目标目录复制两个文件，完整执行共复制 88 个文件。脚本会先检查全部源文件和目标文件，再开始复制；源缓存不完整或目标缓存文件已经存在时会报错，避免覆盖已有结果。已完成复制后，直接执行评测命令即可。prepared 缓存及旧评分结果不复制，由本次评测重新划分并使用对应 checkpoint 打分。
+
+**（7）依次运行四个 checkpoint 的 Best-of-N 评测**
+
+下面四条命令分别评测二分类头、标量二分类头、`0.5 / 0.5` 回归损失权重、`0.2 / 0.8` 回归损失权重的 checkpoint。每份 Bash 内部会并发运行 11 个数据集的评测，共使用 GPU `16`～`31` 的 16 张卡，所有任务均为 TP=1。
+四份脚本使用相同的 GPU 分配，按下面顺序逐条执行，等上一条完成且成功后再执行下一条：
+```bash
+bash internal_time_series/scripts/bash/test_transformer_best_of_n_Qwen3-8B_deepscaler6000_hard_label_classification_head_on_Qwen3-8B.sh
+bash internal_time_series/scripts/bash/test_transformer_best_of_n_Qwen3-8B_deepscaler6000_hard_label_scalar_head_on_Qwen3-8B.sh
+bash internal_time_series/scripts/bash/test_transformer_best_of_n_Qwen3-8B_deepscaler6000_hybrid_a0.5_p0.5_on_Qwen3-8B.sh
+bash internal_time_series/scripts/bash/test_transformer_best_of_n_Qwen3-8B_deepscaler6000_hybrid_a0.2_p0.8_on_Qwen3-8B.sh
+```
+
+这些评测使用 Qwen3-8B 生成候选回答；当前 Bash 中 GPQA Diamond 的生成长度和上下文长度上限均为 `16385`，其余任务均为 `16384`，以脚本中的实际参数为准。所有任务采用 `adaptive` 划分，`high_entropy_ratio=0.12`、`target_phase_tokens=500`。脚本已启用 `--resume` 或 `--bon_resume`，会读取上一步复制的可复用缓存，再用各自 checkpoint 完成打分和 Best-of-N 评测。
+
+评测结果保存在各条命令指定的目录中：
+```text
+internal_time_series/results/eval/best_of_n_prms/Qwen3-8B/{数据集名}_0.12_500_16384/{对应checkpoint目录名}/metrics.json
+```
+每次运行的各数据集日志保存在 `internal_time_series/results/eval/logs/{Bash文件名去掉.sh}/{时间戳与进程号}/{数据集名}.log`。若某个任务失败，Bash 会输出对应日志位置并返回非零退出码；修复后重跑该 Bash，复用已有缓存继续评测，无需再次执行复制命令。
+
 ---
 
 > **实验运行顺序到此结束。以下内容用于按需理解、修改或恢复命令，不是需要接着执行的任务。**
 
 ---
 
-### 1.3 命令修改与断点续跑
+## 2 构造训练数据代码的参数说明
+
+### 2.1 命令修改与断点续跑
 
 #### Bash的三条命令各做什么
 
-一个Bash包含三条命令：先生成回答，判断每个回答的正确性，再对推理前缀做 Monte Carlo 标注。恢复前先分清自己停在哪一条命令；修改实验时，也只改对应的那条命令。普通 Bash 的三步如下，拆分与合并在 1.5 介绍。
+一个Bash包含三条命令：先生成回答，判断每个回答的正确性，再对推理前缀做 Monte Carlo 标注。恢复前先分清自己停在哪一条命令；修改实验时，也只改对应的那条命令。普通 Bash 的三步如下，拆分与合并在 2.3 介绍。
 
 | 顺序 | Python 文件 | 作用和产物 |
 | --- | --- | --- |
@@ -169,7 +300,7 @@ step 置信度 `token_avg_confidence` 是该 step 内实际生成 token 概率 `
 | 参数 | 当前值 | 含义及怎么改 |
 | --- | --- | --- |
 | `--input_json` | `.../deepscaler_random_shuffled.json` | JSON 数组题库，每题包含 `problem`、`answer`。换路径或文件时保持顺序与版本一致，否则同一 shard 会变成不同题目。 |
-| `--model_path` | 本机模型绝对路径 | 生成模型和 tokenizer 来源，标注阶段也须改为同一模型；跨系列切换见 1.4。 |
+| `--model_path` | 本机模型绝对路径 | 生成模型和 tokenizer 来源，标注阶段也须改为同一模型；跨系列切换见 2.2。 |
 | `--summary_jsonl` | 本批 `summary.jsonl` | 完整回答、长度、step 置信度序列和 phase 范围的输出路径。 |
 | `--step_jsonl` | 本批 `steps.jsonl` | 全部 steps、置信度、token 起点和 phase 标记的输出路径；后续使用 `--steps_path` 读取，注意单复数。 |
 | `--max_tokens` | `16384` | 原始回答最多新增 token 数，不强制生成到上限。 |
@@ -298,7 +429,7 @@ size = q + (1 if i < r else 0)
 
 恢复哪一步，就单独执行哪条 Python 命令。现有 Bash 不接收额外 CLI 参数，`bash 文件.sh --resume` 或 `bash 文件.sh --K 4` 不会修改内部命令。不加恢复选项就重跑整个 Bash，可能重新生成并追加重复记录。
 
-### 1.4 更换模型系列
+### 2.2 更换模型系列
 
 当你想让另一个系列的模型生成轨迹并为自己的轨迹标注时，需要同时切换生成和标注两条命令的模型及提示词模板。在这个项目中，生成阶段和 Monte Carlo标注阶段支持两种prompt模板，并且每个阶段各配套了两种不同的python文件： **Qwen系列的用带_qwen后缀的python文件，用Qwen的提示词模板，DeepSeek系列的用不带后缀的通用python文件，用通用的提示词模板**。下面列出两条路线的对应文件，再说明需要一起修改哪些地方。
 
@@ -316,7 +447,7 @@ DeepSeek 名称中虽然带 Qwen，本项目仍使用不带 `_qwen` 的通用脚
 
 题目分片独立于模型：DeepSeek 这批用 `--num_input_parts 40 --input_part_id 5` 是实验计划的选择，换模型不会自动选中这批题目。
 
-### 1.5 sharded：人工把标注分给多台服务器
+### 2.3 sharded：人工把标注分给多台服务器
 
 如果一批数据由一台服务器标注太慢，可以先把已经生成的题目分成 5 个文件，让五台服务器同时各标一份，最后收集结果再合并。这是在分配不同题目的标注工作，不是在用 TP 把一份模型拆到多台机器。你需要人工启动服务器，并为每台准备它负责的那条命令。
 

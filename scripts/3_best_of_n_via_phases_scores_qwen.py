@@ -2469,6 +2469,16 @@ def load_value_components(args: argparse.Namespace):
         source_metrics, transformer_type, device
     )
     state_dict = load_checkpoint_state_dict(checkpoint_path, device)
+    if str(source_metrics.get("model", {}).get("output_activation", "")).startswith("softmax"):
+        # softmax([z_negative, z_positive])[1] == sigmoid(z_positive - z_negative).
+        # Collapse only the final affine head in memory; the checkpoint stays intact.
+        head_weight = state_dict["output_head.4.weight"]
+        head_bias = state_dict["output_head.4.bias"]
+        if head_weight.size(0) != 2 or head_bias.numel() != 2:
+            raise ValueError("A softmax binary checkpoint must have a two-logit output head.")
+        state_dict["output_head.4.weight"] = head_weight[1:2] - head_weight[0:1]
+        state_dict["output_head.4.bias"] = head_bias[1:2] - head_bias[0:1]
+        print("[INFO] Binary classifier: scoring positive-class probability via logit margin.")
     model.load_state_dict(state_dict, strict=True)
     model.eval()
     print(f"[INFO] Value checkpoint: {checkpoint_path}")

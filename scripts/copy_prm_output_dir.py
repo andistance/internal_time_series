@@ -3,17 +3,17 @@ import shutil
 
 # 可以填写多个指定文件夹。
 BASE_DIRS = [
-    Path("internal_time_series/results/eval/best_of_n_prms/Qwen3-8B/aime_steps_40960"),
-    Path("internal_time_series/results/eval/best_of_n_prms/Qwen3-8B/calendar_steps_40960"),
-    Path("internal_time_series/results/eval/best_of_n_prms/Qwen3-8B/causal_judgement_steps_40960"),
-    Path("internal_time_series/results/eval/best_of_n_prms/Qwen3-8B/gpqa_diamond_steps_40960"),
-    Path("internal_time_series/results/eval/best_of_n_prms/Qwen3-8B/logical_deduction_five_objects_steps_40960"),
-    Path("internal_time_series/results/eval/best_of_n_prms/Qwen3-8B/math_steps_40960"),
-    Path("internal_time_series/results/eval/best_of_n_prms/Qwen3-8B/meeting_steps_40960"),
-    Path("internal_time_series/results/eval/best_of_n_prms/Qwen3-8B/temporal_sequences_steps_40960"),
-    Path("internal_time_series/results/eval/best_of_n_prms/Qwen3-8B/tracking_shuffled_objects_five_objects_steps_40960"),
-    Path("internal_time_series/results/eval/best_of_n_prms/Qwen3-8B/trip_steps_40960"),
-    Path("internal_time_series/results/eval/best_of_n_prms/Qwen3-8B/web_of_lies_steps_40960"),
+    Path("internal_time_series/results/eval/best_of_n_prms/Qwen3-8B/aime_0.12_500_16384"),
+    Path("internal_time_series/results/eval/best_of_n_prms/Qwen3-8B/calendar_0.12_500_16384"),
+    Path("internal_time_series/results/eval/best_of_n_prms/Qwen3-8B/causal_judgement_0.12_500_16384"),
+    Path("internal_time_series/results/eval/best_of_n_prms/Qwen3-8B/gpqa_diamond_0.12_500_16384"),
+    Path("internal_time_series/results/eval/best_of_n_prms/Qwen3-8B/logical_deduction_five_objects_0.12_500_16384"),
+    Path("internal_time_series/results/eval/best_of_n_prms/Qwen3-8B/math_0.12_500_16384"),
+    Path("internal_time_series/results/eval/best_of_n_prms/Qwen3-8B/meeting_0.12_500_16384"),
+    Path("internal_time_series/results/eval/best_of_n_prms/Qwen3-8B/temporal_sequences_0.12_500_16384"),
+    Path("internal_time_series/results/eval/best_of_n_prms/Qwen3-8B/tracking_shuffled_objects_five_objects_0.12_500_16384"),
+    Path("internal_time_series/results/eval/best_of_n_prms/Qwen3-8B/trip_0.12_500_16384"),
+    Path("internal_time_series/results/eval/best_of_n_prms/Qwen3-8B/web_of_lies_0.12_500_16384"),
 ]
 
 SOURCE_FOLDER = (
@@ -21,14 +21,11 @@ SOURCE_FOLDER = (
 )
 
 TARGET_FOLDERS = [
-    #"Qwen3-8B_deepscaler6000_0.12_500_16384_transformer_prob_multi_dim_causal_hybrid_a0.8_p0.2_l8_h12_d384_dffn1536_r0.25_2e-6_b4",
-
-    "Qwen2.5-Math-PRM-7B_steps",
-    "Qwen-2.5-7B-FoVer-PRM-2026_steps",
-    "VersaPRM_steps",
-    "RLHFlow-PRM-Deepseek-8B_steps",
-    "RLHFlow-PRM-Mistral-8B_steps",
-    "Math-Shepherd-PRM-7B_steps",
+    # 对应 README 1.3.1 的四份 Bash 中的 --output_dir / --bon_output_dir。
+    "transformer_prob_multi_dim_causal_hybrid_hard_label_classification_head_l8_h12_d384_dffn1536_6000_r0.25_2e-6_b4",
+    "transformer_prob_multi_dim_causal_hybrid_hard_label_scalar_head_l8_h12_d384_dffn1536_6000_r0.25_2e-6_b4",
+    "Qwen3-8B_6000_transformer_prob_multi_dim_causal_hybrid_a0.5_p0.5_l8_h12_d384_dffn1536_r0.25_2e-6_b4",
+    "Qwen3-8B_6000_transformer_prob_multi_dim_causal_hybrid_a0.2_p0.8_l8_h12_d384_dffn1536_r0.25_2e-6_b4",
 ]
 
 CACHE_LAYOUTS = [
@@ -70,7 +67,7 @@ def prepare_copy_jobs(base_dir):
     )
     if files is None:
         raise FileNotFoundError(
-            f"源文件夹中未找到完整的三个缓存文件：{source}\n"
+            f"源文件夹中未找到完整的生成缓存和 token 熵缓存：{source}\n"
             f"支持的布局：{CACHE_LAYOUTS}"
         )
 
@@ -104,7 +101,7 @@ def main():
 
     print(
         f"复制完成：{len(seen)} 个指定文件夹，"
-        f"每个创建 {len(TARGET_FOLDERS)} 个 PRM 目录，"
+        f"每个对应 {len(TARGET_FOLDERS)} 个 checkpoint 评测目录，"
         f"共复制 {len(jobs)} 个文件。"
     )
 
