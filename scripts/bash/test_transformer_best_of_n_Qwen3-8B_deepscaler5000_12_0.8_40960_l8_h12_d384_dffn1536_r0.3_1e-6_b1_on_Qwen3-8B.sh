@@ -2,7 +2,7 @@
 set -euo pipefail
 
 # Training: 12_0.8_8192. Evaluation: original phases, 12 segments, entropy threshold 0.8, length 40960.
-# Model: Qwen3-8B_5000_transformer_prob_multi_dim_causal_hybrid_a0.8_p0.2_l8_h12_d384_dffn1536_r0.3_1e-6_b1
+# Model: Qwen3-8B_5000_12_0.8_8192_transformer_prob_multi_dim_causal_hybrid_a0.8_p0.2_l8_h12_d384_dffn1536_r0.3_1e-6_b1
 # Tasks use physical GPUs 0-15 (first five tasks DP=2, others DP=1; TP=1).
 # Run model scripts sequentially; each script launches its eleven tasks concurrently.
 # Run from the parent directory of internal_time_series.
@@ -33,9 +33,9 @@ run_on_gpu() {
 run_on_gpu aime "0,1" python -u internal_time_series/scripts/3_best_of_n_via_phases_scores_qwen.py \
   --input_json internal_time_series/deepscaler/data/test/aime.json \
   --model_path /mnt/wangchenglong/models/Qwen3-8B \
-  --checkpoint_path internal_time_series/results/train/phase_predict/12_0.8_8192/Qwen3-8B/Qwen3-8B_5000_transformer_prob_multi_dim_causal_hybrid_a0.8_p0.2_l8_h12_d384_dffn1536_r0.3_1e-6_b1/best_model.pt \
-  --output_dir internal_time_series/results/eval/best_of_n_prms/Qwen3-8B/aime_12_0.8/Qwen3-8B_5000_transformer_prob_multi_dim_causal_hybrid_a0.8_p0.2_l8_h12_d384_dffn1536_r0.3_1e-6_b1 \
-  --training_metrics_json internal_time_series/results/train/phase_predict/12_0.8_8192/Qwen3-8B/Qwen3-8B_5000_transformer_prob_multi_dim_causal_hybrid_a0.8_p0.2_l8_h12_d384_dffn1536_r0.3_1e-6_b1/metrics.json \
+  --checkpoint_path internal_time_series/results/train/phase_predict/12_0.8_8192/Qwen3-8B/Qwen3-8B_5000_12_0.8_8192_transformer_prob_multi_dim_causal_hybrid_a0.8_p0.2_l8_h12_d384_dffn1536_r0.3_1e-6_b1/best_model.pt \
+  --output_dir internal_time_series/results/eval/best_of_n_prms/Qwen3-8B/aime_12_0.8/Qwen3-8B_5000_12_0.8_8192_transformer_prob_multi_dim_causal_hybrid_a0.8_p0.2_l8_h12_d384_dffn1536_r0.3_1e-6_b1 \
+  --training_metrics_json internal_time_series/results/train/phase_predict/12_0.8_8192/Qwen3-8B/Qwen3-8B_5000_12_0.8_8192_transformer_prob_multi_dim_causal_hybrid_a0.8_p0.2_l8_h12_d384_dffn1536_r0.3_1e-6_b1/metrics.json \
   --transformer_type "causal" \
   --value_device "cuda:0" \
   --scoring_batch_size 128 \
@@ -58,9 +58,9 @@ run_on_gpu aime "0,1" python -u internal_time_series/scripts/3_best_of_n_via_pha
 run_on_gpu math "2,3" python -u internal_time_series/scripts/3_best_of_n_via_phases_scores_qwen.py \
   --input_json internal_time_series/deepscaler/data/test/math.json \
   --model_path /mnt/wangchenglong/models/Qwen3-8B \
-  --checkpoint_path internal_time_series/results/train/phase_predict/12_0.8_8192/Qwen3-8B/Qwen3-8B_5000_transformer_prob_multi_dim_causal_hybrid_a0.8_p0.2_l8_h12_d384_dffn1536_r0.3_1e-6_b1/best_model.pt \
-  --output_dir internal_time_series/results/eval/best_of_n_prms/Qwen3-8B/math_12_0.8/Qwen3-8B_5000_transformer_prob_multi_dim_causal_hybrid_a0.8_p0.2_l8_h12_d384_dffn1536_r0.3_1e-6_b1 \
-  --training_metrics_json internal_time_series/results/train/phase_predict/12_0.8_8192/Qwen3-8B/Qwen3-8B_5000_transformer_prob_multi_dim_causal_hybrid_a0.8_p0.2_l8_h12_d384_dffn1536_r0.3_1e-6_b1/metrics.json \
+  --checkpoint_path internal_time_series/results/train/phase_predict/12_0.8_8192/Qwen3-8B/Qwen3-8B_5000_12_0.8_8192_transformer_prob_multi_dim_causal_hybrid_a0.8_p0.2_l8_h12_d384_dffn1536_r0.3_1e-6_b1/best_model.pt \
+  --output_dir internal_time_series/results/eval/best_of_n_prms/Qwen3-8B/math_12_0.8/Qwen3-8B_5000_12_0.8_8192_transformer_prob_multi_dim_causal_hybrid_a0.8_p0.2_l8_h12_d384_dffn1536_r0.3_1e-6_b1 \
+  --training_metrics_json internal_time_series/results/train/phase_predict/12_0.8_8192/Qwen3-8B/Qwen3-8B_5000_12_0.8_8192_transformer_prob_multi_dim_causal_hybrid_a0.8_p0.2_l8_h12_d384_dffn1536_r0.3_1e-6_b1/metrics.json \
   --transformer_type "causal" \
   --value_device "cuda:0" \
   --scoring_batch_size 128 \
@@ -84,9 +84,9 @@ run_on_gpu gpqa_diamond "4,5" python -u internal_time_series/GPQA/baselines/run_
   --dataset_source local \
   --local_dataset_path internal_time_series/deepscaler/data/test/gpqa_diamond.json \
   --bon_model_path /mnt/wangchenglong/models/Qwen3-8B \
-  --bon_checkpoint_path internal_time_series/results/train/phase_predict/12_0.8_8192/Qwen3-8B/Qwen3-8B_5000_transformer_prob_multi_dim_causal_hybrid_a0.8_p0.2_l8_h12_d384_dffn1536_r0.3_1e-6_b1/best_model.pt \
-  --bon_training_metrics_json internal_time_series/results/train/phase_predict/12_0.8_8192/Qwen3-8B/Qwen3-8B_5000_transformer_prob_multi_dim_causal_hybrid_a0.8_p0.2_l8_h12_d384_dffn1536_r0.3_1e-6_b1/metrics.json \
-  --bon_output_dir internal_time_series/results/eval/best_of_n_prms/Qwen3-8B/gpqa_diamond_12_0.8/Qwen3-8B_5000_transformer_prob_multi_dim_causal_hybrid_a0.8_p0.2_l8_h12_d384_dffn1536_r0.3_1e-6_b1 \
+  --bon_checkpoint_path internal_time_series/results/train/phase_predict/12_0.8_8192/Qwen3-8B/Qwen3-8B_5000_12_0.8_8192_transformer_prob_multi_dim_causal_hybrid_a0.8_p0.2_l8_h12_d384_dffn1536_r0.3_1e-6_b1/best_model.pt \
+  --bon_training_metrics_json internal_time_series/results/train/phase_predict/12_0.8_8192/Qwen3-8B/Qwen3-8B_5000_12_0.8_8192_transformer_prob_multi_dim_causal_hybrid_a0.8_p0.2_l8_h12_d384_dffn1536_r0.3_1e-6_b1/metrics.json \
+  --bon_output_dir internal_time_series/results/eval/best_of_n_prms/Qwen3-8B/gpqa_diamond_12_0.8/Qwen3-8B_5000_12_0.8_8192_transformer_prob_multi_dim_causal_hybrid_a0.8_p0.2_l8_h12_d384_dffn1536_r0.3_1e-6_b1 \
   --bon_N 8 \
   --ns 1 2 4 8 \
   --bon_transformer_type "causal" \
@@ -110,9 +110,9 @@ run_on_gpu gpqa_diamond "4,5" python -u internal_time_series/GPQA/baselines/run_
 run_on_gpu calendar "6,7" python -u internal_time_series/NaturalPlan/evaluate_calendar_scheduling.py \
   --input_json internal_time_series/deepscaler/data/test/calendar.json \
   --model_path /mnt/wangchenglong/models/Qwen3-8B \
-  --checkpoint_path internal_time_series/results/train/phase_predict/12_0.8_8192/Qwen3-8B/Qwen3-8B_5000_transformer_prob_multi_dim_causal_hybrid_a0.8_p0.2_l8_h12_d384_dffn1536_r0.3_1e-6_b1/best_model.pt \
-  --training_metrics_json internal_time_series/results/train/phase_predict/12_0.8_8192/Qwen3-8B/Qwen3-8B_5000_transformer_prob_multi_dim_causal_hybrid_a0.8_p0.2_l8_h12_d384_dffn1536_r0.3_1e-6_b1/metrics.json \
-  --output_dir internal_time_series/results/eval/best_of_n_prms/Qwen3-8B/calendar_12_0.8/Qwen3-8B_5000_transformer_prob_multi_dim_causal_hybrid_a0.8_p0.2_l8_h12_d384_dffn1536_r0.3_1e-6_b1 \
+  --checkpoint_path internal_time_series/results/train/phase_predict/12_0.8_8192/Qwen3-8B/Qwen3-8B_5000_12_0.8_8192_transformer_prob_multi_dim_causal_hybrid_a0.8_p0.2_l8_h12_d384_dffn1536_r0.3_1e-6_b1/best_model.pt \
+  --training_metrics_json internal_time_series/results/train/phase_predict/12_0.8_8192/Qwen3-8B/Qwen3-8B_5000_12_0.8_8192_transformer_prob_multi_dim_causal_hybrid_a0.8_p0.2_l8_h12_d384_dffn1536_r0.3_1e-6_b1/metrics.json \
+  --output_dir internal_time_series/results/eval/best_of_n_prms/Qwen3-8B/calendar_12_0.8/Qwen3-8B_5000_12_0.8_8192_transformer_prob_multi_dim_causal_hybrid_a0.8_p0.2_l8_h12_d384_dffn1536_r0.3_1e-6_b1 \
   --transformer_type "causal" \
   --value_device "cuda:0" \
   --scoring_batch_size 128 \
@@ -135,9 +135,9 @@ run_on_gpu calendar "6,7" python -u internal_time_series/NaturalPlan/evaluate_ca
 run_on_gpu meeting "8,9" python -u internal_time_series/NaturalPlan/evaluate_meeting_planning.py \
   --input_json internal_time_series/deepscaler/data/test/meeting.json \
   --model_path /mnt/wangchenglong/models/Qwen3-8B \
-  --checkpoint_path internal_time_series/results/train/phase_predict/12_0.8_8192/Qwen3-8B/Qwen3-8B_5000_transformer_prob_multi_dim_causal_hybrid_a0.8_p0.2_l8_h12_d384_dffn1536_r0.3_1e-6_b1/best_model.pt \
-  --training_metrics_json internal_time_series/results/train/phase_predict/12_0.8_8192/Qwen3-8B/Qwen3-8B_5000_transformer_prob_multi_dim_causal_hybrid_a0.8_p0.2_l8_h12_d384_dffn1536_r0.3_1e-6_b1/metrics.json \
-  --output_dir internal_time_series/results/eval/best_of_n_prms/Qwen3-8B/meeting_12_0.8/Qwen3-8B_5000_transformer_prob_multi_dim_causal_hybrid_a0.8_p0.2_l8_h12_d384_dffn1536_r0.3_1e-6_b1 \
+  --checkpoint_path internal_time_series/results/train/phase_predict/12_0.8_8192/Qwen3-8B/Qwen3-8B_5000_12_0.8_8192_transformer_prob_multi_dim_causal_hybrid_a0.8_p0.2_l8_h12_d384_dffn1536_r0.3_1e-6_b1/best_model.pt \
+  --training_metrics_json internal_time_series/results/train/phase_predict/12_0.8_8192/Qwen3-8B/Qwen3-8B_5000_12_0.8_8192_transformer_prob_multi_dim_causal_hybrid_a0.8_p0.2_l8_h12_d384_dffn1536_r0.3_1e-6_b1/metrics.json \
+  --output_dir internal_time_series/results/eval/best_of_n_prms/Qwen3-8B/meeting_12_0.8/Qwen3-8B_5000_12_0.8_8192_transformer_prob_multi_dim_causal_hybrid_a0.8_p0.2_l8_h12_d384_dffn1536_r0.3_1e-6_b1 \
   --transformer_type "causal" \
   --value_device "cuda:0" \
   --scoring_batch_size 128 \
@@ -160,9 +160,9 @@ run_on_gpu meeting "8,9" python -u internal_time_series/NaturalPlan/evaluate_mee
 run_on_gpu trip "10" python -u internal_time_series/NaturalPlan/evaluate_trip_planning.py \
   --input_json internal_time_series/deepscaler/data/test/trip.json \
   --model_path /mnt/wangchenglong/models/Qwen3-8B \
-  --checkpoint_path internal_time_series/results/train/phase_predict/12_0.8_8192/Qwen3-8B/Qwen3-8B_5000_transformer_prob_multi_dim_causal_hybrid_a0.8_p0.2_l8_h12_d384_dffn1536_r0.3_1e-6_b1/best_model.pt \
-  --training_metrics_json internal_time_series/results/train/phase_predict/12_0.8_8192/Qwen3-8B/Qwen3-8B_5000_transformer_prob_multi_dim_causal_hybrid_a0.8_p0.2_l8_h12_d384_dffn1536_r0.3_1e-6_b1/metrics.json \
-  --output_dir internal_time_series/results/eval/best_of_n_prms/Qwen3-8B/trip_12_0.8/Qwen3-8B_5000_transformer_prob_multi_dim_causal_hybrid_a0.8_p0.2_l8_h12_d384_dffn1536_r0.3_1e-6_b1 \
+  --checkpoint_path internal_time_series/results/train/phase_predict/12_0.8_8192/Qwen3-8B/Qwen3-8B_5000_12_0.8_8192_transformer_prob_multi_dim_causal_hybrid_a0.8_p0.2_l8_h12_d384_dffn1536_r0.3_1e-6_b1/best_model.pt \
+  --training_metrics_json internal_time_series/results/train/phase_predict/12_0.8_8192/Qwen3-8B/Qwen3-8B_5000_12_0.8_8192_transformer_prob_multi_dim_causal_hybrid_a0.8_p0.2_l8_h12_d384_dffn1536_r0.3_1e-6_b1/metrics.json \
+  --output_dir internal_time_series/results/eval/best_of_n_prms/Qwen3-8B/trip_12_0.8/Qwen3-8B_5000_12_0.8_8192_transformer_prob_multi_dim_causal_hybrid_a0.8_p0.2_l8_h12_d384_dffn1536_r0.3_1e-6_b1 \
   --transformer_type "causal" \
   --value_device "cuda:0" \
   --scoring_batch_size 128 \
@@ -187,9 +187,9 @@ run_on_gpu logical_deduction_five_objects "11" python -u internal_time_series/BB
   --description_dir internal_time_series/BBH/cot_zeroshot \
   --tasks logical_deduction_five_objects \
   --bon_model_path /mnt/wangchenglong/models/Qwen3-8B \
-  --bon_checkpoint_path internal_time_series/results/train/phase_predict/12_0.8_8192/Qwen3-8B/Qwen3-8B_5000_transformer_prob_multi_dim_causal_hybrid_a0.8_p0.2_l8_h12_d384_dffn1536_r0.3_1e-6_b1/best_model.pt \
-  --bon_training_metrics_json internal_time_series/results/train/phase_predict/12_0.8_8192/Qwen3-8B/Qwen3-8B_5000_transformer_prob_multi_dim_causal_hybrid_a0.8_p0.2_l8_h12_d384_dffn1536_r0.3_1e-6_b1/metrics.json \
-  --bon_output_dir internal_time_series/results/eval/best_of_n_prms/Qwen3-8B/logical_deduction_five_objects_12_0.8/Qwen3-8B_5000_transformer_prob_multi_dim_causal_hybrid_a0.8_p0.2_l8_h12_d384_dffn1536_r0.3_1e-6_b1 \
+  --bon_checkpoint_path internal_time_series/results/train/phase_predict/12_0.8_8192/Qwen3-8B/Qwen3-8B_5000_12_0.8_8192_transformer_prob_multi_dim_causal_hybrid_a0.8_p0.2_l8_h12_d384_dffn1536_r0.3_1e-6_b1/best_model.pt \
+  --bon_training_metrics_json internal_time_series/results/train/phase_predict/12_0.8_8192/Qwen3-8B/Qwen3-8B_5000_12_0.8_8192_transformer_prob_multi_dim_causal_hybrid_a0.8_p0.2_l8_h12_d384_dffn1536_r0.3_1e-6_b1/metrics.json \
+  --bon_output_dir internal_time_series/results/eval/best_of_n_prms/Qwen3-8B/logical_deduction_five_objects_12_0.8/Qwen3-8B_5000_12_0.8_8192_transformer_prob_multi_dim_causal_hybrid_a0.8_p0.2_l8_h12_d384_dffn1536_r0.3_1e-6_b1 \
   --bon_enable_thinking true \
   --bon_N 8 \
   --ns 1 2 4 8 \
@@ -215,9 +215,9 @@ run_on_gpu tracking_shuffled_objects_five_objects "12" python -u internal_time_s
   --description_dir internal_time_series/BBH/cot_zeroshot \
   --tasks tracking_shuffled_objects_five_objects \
   --bon_model_path /mnt/wangchenglong/models/Qwen3-8B \
-  --bon_checkpoint_path internal_time_series/results/train/phase_predict/12_0.8_8192/Qwen3-8B/Qwen3-8B_5000_transformer_prob_multi_dim_causal_hybrid_a0.8_p0.2_l8_h12_d384_dffn1536_r0.3_1e-6_b1/best_model.pt \
-  --bon_training_metrics_json internal_time_series/results/train/phase_predict/12_0.8_8192/Qwen3-8B/Qwen3-8B_5000_transformer_prob_multi_dim_causal_hybrid_a0.8_p0.2_l8_h12_d384_dffn1536_r0.3_1e-6_b1/metrics.json \
-  --bon_output_dir internal_time_series/results/eval/best_of_n_prms/Qwen3-8B/tracking_shuffled_objects_five_objects_12_0.8/Qwen3-8B_5000_transformer_prob_multi_dim_causal_hybrid_a0.8_p0.2_l8_h12_d384_dffn1536_r0.3_1e-6_b1 \
+  --bon_checkpoint_path internal_time_series/results/train/phase_predict/12_0.8_8192/Qwen3-8B/Qwen3-8B_5000_12_0.8_8192_transformer_prob_multi_dim_causal_hybrid_a0.8_p0.2_l8_h12_d384_dffn1536_r0.3_1e-6_b1/best_model.pt \
+  --bon_training_metrics_json internal_time_series/results/train/phase_predict/12_0.8_8192/Qwen3-8B/Qwen3-8B_5000_12_0.8_8192_transformer_prob_multi_dim_causal_hybrid_a0.8_p0.2_l8_h12_d384_dffn1536_r0.3_1e-6_b1/metrics.json \
+  --bon_output_dir internal_time_series/results/eval/best_of_n_prms/Qwen3-8B/tracking_shuffled_objects_five_objects_12_0.8/Qwen3-8B_5000_12_0.8_8192_transformer_prob_multi_dim_causal_hybrid_a0.8_p0.2_l8_h12_d384_dffn1536_r0.3_1e-6_b1 \
   --bon_enable_thinking true \
   --bon_N 8 \
   --ns 1 2 4 8 \
@@ -243,9 +243,9 @@ run_on_gpu causal_judgement "13" python -u internal_time_series/BBH/run_transfor
   --description_dir internal_time_series/BBH/cot_zeroshot \
   --tasks causal_judgement \
   --bon_model_path /mnt/wangchenglong/models/Qwen3-8B \
-  --bon_checkpoint_path internal_time_series/results/train/phase_predict/12_0.8_8192/Qwen3-8B/Qwen3-8B_5000_transformer_prob_multi_dim_causal_hybrid_a0.8_p0.2_l8_h12_d384_dffn1536_r0.3_1e-6_b1/best_model.pt \
-  --bon_training_metrics_json internal_time_series/results/train/phase_predict/12_0.8_8192/Qwen3-8B/Qwen3-8B_5000_transformer_prob_multi_dim_causal_hybrid_a0.8_p0.2_l8_h12_d384_dffn1536_r0.3_1e-6_b1/metrics.json \
-  --bon_output_dir internal_time_series/results/eval/best_of_n_prms/Qwen3-8B/causal_judgement_12_0.8/Qwen3-8B_5000_transformer_prob_multi_dim_causal_hybrid_a0.8_p0.2_l8_h12_d384_dffn1536_r0.3_1e-6_b1 \
+  --bon_checkpoint_path internal_time_series/results/train/phase_predict/12_0.8_8192/Qwen3-8B/Qwen3-8B_5000_12_0.8_8192_transformer_prob_multi_dim_causal_hybrid_a0.8_p0.2_l8_h12_d384_dffn1536_r0.3_1e-6_b1/best_model.pt \
+  --bon_training_metrics_json internal_time_series/results/train/phase_predict/12_0.8_8192/Qwen3-8B/Qwen3-8B_5000_12_0.8_8192_transformer_prob_multi_dim_causal_hybrid_a0.8_p0.2_l8_h12_d384_dffn1536_r0.3_1e-6_b1/metrics.json \
+  --bon_output_dir internal_time_series/results/eval/best_of_n_prms/Qwen3-8B/causal_judgement_12_0.8/Qwen3-8B_5000_12_0.8_8192_transformer_prob_multi_dim_causal_hybrid_a0.8_p0.2_l8_h12_d384_dffn1536_r0.3_1e-6_b1 \
   --bon_enable_thinking true \
   --bon_N 8 \
   --ns 1 2 4 8 \
@@ -271,9 +271,9 @@ run_on_gpu temporal_sequences "14" python -u internal_time_series/BBH/run_transf
   --description_dir internal_time_series/BBH/cot_zeroshot \
   --tasks temporal_sequences \
   --bon_model_path /mnt/wangchenglong/models/Qwen3-8B \
-  --bon_checkpoint_path internal_time_series/results/train/phase_predict/12_0.8_8192/Qwen3-8B/Qwen3-8B_5000_transformer_prob_multi_dim_causal_hybrid_a0.8_p0.2_l8_h12_d384_dffn1536_r0.3_1e-6_b1/best_model.pt \
-  --bon_training_metrics_json internal_time_series/results/train/phase_predict/12_0.8_8192/Qwen3-8B/Qwen3-8B_5000_transformer_prob_multi_dim_causal_hybrid_a0.8_p0.2_l8_h12_d384_dffn1536_r0.3_1e-6_b1/metrics.json \
-  --bon_output_dir internal_time_series/results/eval/best_of_n_prms/Qwen3-8B/temporal_sequences_12_0.8/Qwen3-8B_5000_transformer_prob_multi_dim_causal_hybrid_a0.8_p0.2_l8_h12_d384_dffn1536_r0.3_1e-6_b1 \
+  --bon_checkpoint_path internal_time_series/results/train/phase_predict/12_0.8_8192/Qwen3-8B/Qwen3-8B_5000_12_0.8_8192_transformer_prob_multi_dim_causal_hybrid_a0.8_p0.2_l8_h12_d384_dffn1536_r0.3_1e-6_b1/best_model.pt \
+  --bon_training_metrics_json internal_time_series/results/train/phase_predict/12_0.8_8192/Qwen3-8B/Qwen3-8B_5000_12_0.8_8192_transformer_prob_multi_dim_causal_hybrid_a0.8_p0.2_l8_h12_d384_dffn1536_r0.3_1e-6_b1/metrics.json \
+  --bon_output_dir internal_time_series/results/eval/best_of_n_prms/Qwen3-8B/temporal_sequences_12_0.8/Qwen3-8B_5000_12_0.8_8192_transformer_prob_multi_dim_causal_hybrid_a0.8_p0.2_l8_h12_d384_dffn1536_r0.3_1e-6_b1 \
   --bon_N 8 \
   --ns 1 2 4 8 \
   --bon_transformer_type "causal" \
@@ -298,9 +298,9 @@ run_on_gpu web_of_lies "15" python -u internal_time_series/BBH/run_transformer_b
   --description_dir internal_time_series/BBH/cot_zeroshot \
   --tasks web_of_lies \
   --bon_model_path /mnt/wangchenglong/models/Qwen3-8B \
-  --bon_checkpoint_path internal_time_series/results/train/phase_predict/12_0.8_8192/Qwen3-8B/Qwen3-8B_5000_transformer_prob_multi_dim_causal_hybrid_a0.8_p0.2_l8_h12_d384_dffn1536_r0.3_1e-6_b1/best_model.pt \
-  --bon_training_metrics_json internal_time_series/results/train/phase_predict/12_0.8_8192/Qwen3-8B/Qwen3-8B_5000_transformer_prob_multi_dim_causal_hybrid_a0.8_p0.2_l8_h12_d384_dffn1536_r0.3_1e-6_b1/metrics.json \
-  --bon_output_dir internal_time_series/results/eval/best_of_n_prms/Qwen3-8B/web_of_lies_12_0.8/Qwen3-8B_5000_transformer_prob_multi_dim_causal_hybrid_a0.8_p0.2_l8_h12_d384_dffn1536_r0.3_1e-6_b1 \
+  --bon_checkpoint_path internal_time_series/results/train/phase_predict/12_0.8_8192/Qwen3-8B/Qwen3-8B_5000_12_0.8_8192_transformer_prob_multi_dim_causal_hybrid_a0.8_p0.2_l8_h12_d384_dffn1536_r0.3_1e-6_b1/best_model.pt \
+  --bon_training_metrics_json internal_time_series/results/train/phase_predict/12_0.8_8192/Qwen3-8B/Qwen3-8B_5000_12_0.8_8192_transformer_prob_multi_dim_causal_hybrid_a0.8_p0.2_l8_h12_d384_dffn1536_r0.3_1e-6_b1/metrics.json \
+  --bon_output_dir internal_time_series/results/eval/best_of_n_prms/Qwen3-8B/web_of_lies_12_0.8/Qwen3-8B_5000_12_0.8_8192_transformer_prob_multi_dim_causal_hybrid_a0.8_p0.2_l8_h12_d384_dffn1536_r0.3_1e-6_b1 \
   --bon_enable_thinking true \
   --bon_N 8 \
   --ns 1 2 4 8 \
