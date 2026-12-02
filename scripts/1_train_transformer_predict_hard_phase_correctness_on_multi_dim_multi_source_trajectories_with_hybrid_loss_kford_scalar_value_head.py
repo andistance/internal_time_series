@@ -1431,8 +1431,8 @@ def compute_binary_bce_loss(
 
 # Hybrid loss weights are fixed intentionally so that the command-line
 # interface and all existing hyperparameters remain unchanged.
-HYBRID_BCE_WEIGHT = 0.8
-HYBRID_PAIRWISE_WEIGHT = 0.2
+HYBRID_BCE_WEIGHT = 1.0
+HYBRID_PAIRWISE_WEIGHT = 0.0
 PAIRWISE_TEMPERATURE = 0.20
 
 

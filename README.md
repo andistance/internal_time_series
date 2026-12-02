@@ -140,7 +140,7 @@ bash internal_time_series/scripts/bash/run_original_12_0.4_40960_phase_eval.sh
 bash internal_time_series/scripts/bash/run_original_12_1.2_40960_phase_eval.sh
 bash internal_time_series/scripts/bash/run_original_16_0.8_40960_phase_eval.sh
 ```
-### 1.3 自适应划分的分析实验（新增1.3.2）
+### 1.3 自适应划分的分析实验（新增1.3.3）
 
 开始实验前，先从仓库上一级目录更新 GitHub 的 `main` 分支代码：
 
@@ -269,7 +269,7 @@ internal_time_series/results/eval/best_of_n_prms/Qwen3-8B/{数据集名}_0.12_50
 ```
 每次运行的各数据集日志保存在 `internal_time_series/results/eval/logs/{Bash文件名去掉.sh}/{时间戳与进程号}/{数据集名}.log`。若某个任务失败，Bash 会输出对应日志位置并返回非零退出码；修复后重跑该 Bash，复用已有缓存继续评测，无需再次执行复制命令。
 
-#### 1.3.2 信息提取阶段的分析实验（最新）
+#### 1.3.2 信息提取阶段的分析实验
 
 本节复用 Qwen3-8B 已生成的同一批推理轨迹、自适应 phase 划分和 Monte Carlo 正确率标签，比较不同步骤信号以及低注意力 token 剪枝对训练效果的影响。先通过 forward 提取信号，再按类别合并数据，最后分别训练 12 组模型。名称中的“6000 条”实际为 **6048 条**，对应原始题库第 **1～5040、6049～7056** 题。下面在 Linux 服务器上使用 1.1 中的 Python 环境，所有命令都在 `internal_time_series` 仓库的上一级目录运行。
 
@@ -428,6 +428,93 @@ bash internal_time_series/scripts/bash/test_transformer_best_of_n_Qwen3-8B_deeps
 ```text
 internal_time_series/results/eval/best_of_n_prms/Qwen3-8B/{数据集名}_0.12_500_16384/{对应checkpoint目录名}/metrics.json
 ```
+
+#### 1.3.3 分类任务标量头+纯BCE，0.12_500训练并测试（最新）
+
+本节继续使用 Qwen3-8B、`0.12_500_16384` 配置的训练数据，将标量头二分类的训练目标改为纯 BCE，比较去掉成对排序损失后的效果。训练标签仍将 Monte Carlo 正确率为 `0` 的位置映射为负类，非零位置映射为正类；标量头通过 sigmoid 输出正类概率。下面均在 Linux 服务器上使用 1.1 的 Python 环境，所有命令从 `internal_time_series` 仓库的上一级目录执行。
+
+**（1）更新服务器代码并确认损失权重**
+
+先将 GitHub 的最新代码同步到服务器：
+
+```bash
+git -C internal_time_series pull --ff-only origin main
+```
+
+本节使用的训练文件为：
+
+```text
+internal_time_series/scripts/1_train_transformer_predict_hard_phase_correctness_on_multi_dim_multi_source_trajectories_with_hybrid_loss_kford_scalar_value_head.py
+```
+
+该文件中的损失权重已设为：
+
+```python
+HYBRID_BCE_WEIGHT = 1.0
+HYBRID_PAIRWISE_WEIGHT = 0.0
+```
+
+即仅使用二分类 BCE 损失，成对排序损失的权重为零。目录名不会控制实际损失权重，启动前确认服务器上的代码已更新。如果之后要复现 1.3.1 的混合损失标量头实验，需要将该文件的权重恢复为 `0.8 / 0.2`。
+
+**（2）在 GPU 31 上训练纯 BCE 标量头**
+
+确认原始训练数据 `internal_time_series/data/train/deepscaler_phases_0.12_500_16384/Qwen3-8B/steps_labeled_1-5040_6049-7056.jsonl` 已在服务器上准备好，然后运行：
+
+```bash
+CUDA_VISIBLE_DEVICES=31 python internal_time_series/scripts/1_train_transformer_predict_hard_phase_correctness_on_multi_dim_multi_source_trajectories_with_hybrid_loss_kford_scalar_value_head.py --input_files internal_time_series/data/train/deepscaler_phases_0.12_500_16384/Qwen3-8B/steps_labeled_1-5040_6049-7056.jsonl --source_names Qwen3-8B --sampling_strategy proportional --selection_metric loss --loss_aggregation original --use_group_kfold --num_folds 5 --d_model 384 --nhead 12 --num_layers 8 --dim_feedforward 1536 --max_len 4096 --transformer_type causal --weight_decay 1e-3 --output_dir internal_time_series/results/train/phase_adaptive_predict/0.12_500_16384/Qwen3-8B/transformer_prob_multi_dim_causal_bce_hard_label_scalar_head_l8_h12_d384_dffn1536_6000_r0.25_2e-6_b4 --dropout 0.25 --lr 2e-6 --batch_size 4
+```
+
+这条命令使用 GPU `31`，启用 5 折 GroupKFold，按验证损失选择 checkpoint，结果写入独立的 `causal_bce_hard_label_scalar_head` 训练目录。
+
+**本节训练可以与 1.3.2 的训练同步执行。** 1.3.2 的十二组训练使用 GPU `16`～`27`，本节使用 GPU `31`，可以在不同终端同时启动；先完成相应的数据准备，再确认这些 GPU 可用。两节使用不同的训练 Python，本节的 BCE 权重设置不会改变 1.3.2 回归脚本中的混合损失权重。
+
+也可以运行已写好相同训练命令的 Bash，二者选一种方式执行即可：
+
+```bash
+bash internal_time_series/scripts/bash/train_transformer_Qwen3-8B_deepscaler6000_bce_hard_label_scalar_head.sh
+```
+
+训练完成后，确认下面目录中已有 `best_model.pt` 和 `metrics.json`，再进行本节评测：
+
+```text
+internal_time_series/results/train/phase_adaptive_predict/0.12_500_16384/Qwen3-8B/transformer_prob_multi_dim_causal_bce_hard_label_scalar_head_l8_h12_d384_dffn1536_6000_r0.25_2e-6_b4/
+```
+
+**（3）复制本次评测可复用的中间结果**
+
+先确认 11 个 `{数据集名}_0.12_500_16384` 目录中已有旧实验的生成缓存和 token 熵缓存，源文件夹为：
+
+```text
+Qwen3-8B_deepscaler5000_transformer_prob_multi_dim_causal_hybrid_a0.8_p0.2_l8_h12_d384_dffn1536_5000_r0.25_1e-6_b1
+```
+
+然后运行本节专用的复制脚本：
+
+```bash
+python internal_time_series/scripts/copy_prm_output_dir_bce_hard_label_scalar_head.py
+```
+
+该脚本从与 1.3.2 相同的源目录中，将生成结果（含 token 置信度）和 token 熵缓存复制到纯 BCE checkpoint 对应的 11 个评测文件夹，共 22 个文件。三种评测入口的缓存布局会自动识别，prepared 缓存和旧评分结果不复制。所有源文件与目标文件检查通过后才开始复制；源文件缺失或目标缓存已经存在时会停止。成功复制一次后，无需在恢复评测时再次运行。
+
+**（4）训练完成并释放 GPU 后，依次运行评测**
+
+**1.3.2 与本节的训练可以同时执行，但训练完成后必须依次测试。** 这些评测脚本使用相同的 GPU `16`～`31`，应先等占用这些 GPU 的训练任务结束，再逐条运行评测 Bash；每份 Bash 完成且成功退出后，才能启动下一份。不要在 1.3.2 或本节训练仍占用这些卡时启动评测，也不要同时启动两份评测 Bash。
+
+若同时进行两节实验，可以先按 1.3.2 的命令依次完成 entropy、gprob、logit 的测试，再运行下面的纯 BCE 测试：
+
+```bash
+bash internal_time_series/scripts/bash/test_transformer_best_of_n_Qwen3-8B_deepscaler6000_bce_hard_label_scalar_head_on_Qwen3-8B.sh
+```
+
+运行前确认 `/mnt/wangchenglong/models/Qwen3-8B` 指向正确模型。该 Bash 单独绑定本节训练的 checkpoint 和 `metrics.json`，内部并发评测 11 个数据集；前五个任务各用两张卡做 DP，其余六个任务各用一张卡，TP 均为 1。生成长度和上下文长度上限均为 `16384`，使用 `adaptive` 划分，`high_entropy_ratio=0.12`、`target_phase_tokens=500`，比较 `N=1、2、4、8` 的 Best-of-N 效果。
+
+脚本已启用 `--resume` / `--bon_resume`，可复用复制的缓存继续运行。结果保存在：
+
+```text
+internal_time_series/results/eval/best_of_n_prms/Qwen3-8B/{数据集名}_0.12_500_16384/transformer_prob_multi_dim_causal_bce_hard_label_scalar_head_l8_h12_d384_dffn1536_6000_r0.25_2e-6_b4/metrics.json
+```
+
+各数据集日志保存在 `internal_time_series/results/eval/logs/{Bash文件名去掉.sh}/{时间戳与进程号}/{数据集名}.log`。任务失败时，查看对应日志，修复后重跑同一评测 Bash 即可，无需重新训练或再次复制缓存。
 
 ### 1.4 构造5000条12_0.8训练数据、训练并评测
 
