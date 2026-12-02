@@ -1,6 +1,6 @@
 # 推理轨迹数据构造
 
-当前实验包括六个 PRM 在 `40960` 长度下的 Best-of-N 评测，以及自适应划分下不同训练方式的分析。PRM 评测流程见 1.2，自适应划分的分析实验见 1.3，构造训练数据代码的参数说明见第 2 节，历史实验流程见 README 备份。
+当前实验包括六个 PRM 在 `40960` 长度下的 Best-of-N 评测，以及自适应划分下不同训练方式的分析。PRM 评测流程见 1.2，自适应划分的分析实验见 1.3，5000 条 `12_0.8` 训练数据的构造、训练与评测见 1.4，构造训练数据代码的参数说明见第 2 节，历史实验流程见 README 备份。
 
 ## 1. 安装、运行与使用说明
 
@@ -22,7 +22,7 @@ cd ..
 
 清单固定了 `torch==2.6.0+cu118`，额外索引用于下载该构建，见 [PyTorch 安装说明](https://docs.pytorch.org/get-started/previous-versions/)。CUDA 12.2 描述的是服务器环境，不会自动改变清单中的包版本；PyTorch 与 vLLM 的 CUDA 构建仍需匹配。这里未实际安装或验证目标服务器环境。
 
-### 1.2 PRM评测准备与运行
+### 1.2 PRM评测准备与运行（已完成）
 
 下面在 Linux 服务器上操作，使用 1.1 中准备好的 Python 环境。所有命令都写成单行，按顺序运行即可。
 
@@ -99,7 +99,7 @@ bash internal_time_series/scripts/bash/run_step_eval.sh
 internal_time_series/results/eval/best_of_n_prms/Qwen3-8B/{对应数据集}_steps_40960/{对应PRM名}_steps/metrics.json
 ```
 
-#### 1.2.2 不同phase划分下的40960长度Best-of-N评测（最新）
+#### 1.2.2 不同phase划分下的40960长度Best-of-N评测
 
 本节分别测试 `8_0.8`、`12_0.4`、`12_1.2`、`16_0.8` 四组划分配置。先完成 1.2.1 中的模型、checkpoint 和旧实验结果下载，并设置好模型软链接。下面的命令都在 `internal_time_series` 仓库的上一级目录运行。
 
@@ -140,7 +140,7 @@ bash internal_time_series/scripts/bash/run_original_12_0.4_40960_phase_eval.sh
 bash internal_time_series/scripts/bash/run_original_12_1.2_40960_phase_eval.sh
 bash internal_time_series/scripts/bash/run_original_16_0.8_40960_phase_eval.sh
 ```
-### 1.3 自适应划分的分析实验（最新）
+### 1.3 自适应划分的分析实验
 
 开始实验前，先从仓库上一级目录更新 GitHub 的 `main` 分支代码：
 
@@ -150,7 +150,7 @@ git -C internal_time_series pull --ff-only origin main
 
 本节使用的代码包括三份训练 Python、`scripts/copy_prm_output_dir.py`、四份评测 Bash，以及 `scripts/3_best_of_n_via_phases_scores_qwen.py` 和它依赖的共享评测模块、数据集适配代码。请完整更新仓库，以同步训练头加载、缓存复用和自适应划分逻辑。训练数据、模型、checkpoint 和评测缓存需另行准备，位置见下文命令。
 
-#### 1.3.1 不同训练方式的分析实验
+#### 1.3.1 不同训练方式的分析实验（已完成）
 
 本节使用同一份自适应划分训练数据，比较两种二分类训练方式，以及回归任务中不同混合损失权重的效果。下面在 Linux 服务器上使用 1.1 中的 Python 环境，所有命令都在 `internal_time_series` 仓库的上一级目录运行。运行前，确保训练数据 `internal_time_series/data/train/deepscaler_phases_0.12_500_16384/Qwen3-8B/steps_labeled_1-5040_6049-7056.jsonl` 已准备好。
 
@@ -268,6 +268,195 @@ bash internal_time_series/scripts/bash/test_transformer_best_of_n_Qwen3-8B_deeps
 internal_time_series/results/eval/best_of_n_prms/Qwen3-8B/{数据集名}_0.12_500_16384/{对应checkpoint目录名}/metrics.json
 ```
 每次运行的各数据集日志保存在 `internal_time_series/results/eval/logs/{Bash文件名去掉.sh}/{时间戳与进程号}/{数据集名}.log`。若某个任务失败，Bash 会输出对应日志位置并返回非零退出码；修复后重跑该 Bash，复用已有缓存继续评测，无需再次执行复制命令。
+
+### 1.4 构造5000条12_0.8训练数据、训练并评测
+
+本次使用 Qwen3-8B，采用 `12_0.8_8192` 配置构造训练数据：使用 `original` 划分，目标 phase 数为 `12`，熵阈值为 `0.8`；生成和 Monte Carlo 标注的 `max_tokens`、`max_model_len` 均为 `8192`。分五批构造，每批 1008 条，实际共 **5040 条**。下面的命令都在 `internal_time_series` 仓库的上一级目录运行。
+
+#### 1.4.1 构造并合并训练数据
+
+首次运行先按 1.1 下载代码；已有仓库时，在仓库上一级目录更新 GitHub 的 `main` 分支代码：
+
+```bash
+git -C internal_time_series pull --ff-only origin main
+```
+
+完整更新仓库后再执行下列命令，以同步五份数据构造 Bash、两份合并脚本、训练代码、缓存复制脚本、七份评测 Bash 及其本地依赖。模型、题库、训练数据和评测缓存的位置仍按下文配置。
+
+**（1）构造五批训练数据**
+
+运行前，先确认五份 Bash 中的 `/mnt/wangchenglong/models/Qwen3-8B` 指向实际模型目录，或者将生成和标注两处 `--model_path` 都改为实际路径。
+
+再检查 GPU 配置：当前生成使用 GPU `0`～`5`，标注使用 GPU `0`～`15`，均为 TP=1、每张卡一个 DP。按服务器上可用的 GPU 编号修改生成命令的 `--gpus` 和标注命令的 `--gpu_groups`，每个分组的卡数应与 `--tensor_parallel_size` 一致。
+
+准备好后，按顺序逐条运行，等上一批完成后再运行下一批：
+
+```bash
+# Qwen3-8B 生成第 1～1008 条，共 1008 条。
+bash -e internal_time_series/scripts/bash/build_data_1-1008_samples_12_0.8_Qwen3-8B.sh
+
+# Qwen3-8B 生成第 1009～2016 条，共 1008 条。
+bash -e internal_time_series/scripts/bash/build_data_1009-2016_samples_12_0.8_Qwen3-8B.sh
+
+# Qwen3-8B 生成第 2017～3024 条，共 1008 条。
+bash -e internal_time_series/scripts/bash/build_data_2017-3024_samples_12_0.8_Qwen3-8B.sh
+
+# Qwen3-8B 生成第 3025～4032 条，共 1008 条。
+bash -e internal_time_series/scripts/bash/build_data_3025-4032_samples_12_0.8_Qwen3-8B.sh
+
+# Qwen3-8B 生成第 4033～5040 条，共 1008 条。
+bash -e internal_time_series/scripts/bash/build_data_4033-5040_samples_12_0.8_Qwen3-8B.sh
+```
+
+每个 Bash 会依次完成生成回答与 phase 划分、判题、Monte Carlo 标注。标注时，每个选中的 phase 终点续写 `8` 次。`bash -e` 会在命令报错时停止。
+
+五批结果保存在 `internal_time_series/data/train/deepscaler_phases_12_0.8_8192/Qwen3-8B/` 下，依次对应 `shard0_total40`、`shard1_total40`、`shard2_total40`、`shard3_total40` 和 `shard4_total40`。每个目录中会生成 `summary.jsonl`、`steps.jsonl`、`steps_labeled.jsonl` 和 `steps_monte_carlo_details.jsonl`。
+
+标注进度可以查看 `internal_time_series/log/deepscaler_phases_12_0.8_8192/mc_parallel_work_Qwen3-8B_shardX_total40/` 中的 `worker_shard*.log`，其中 `X` 对应本批的 0～4。中断后的续跑方法见 2.1。
+
+**（2）合并标注好的训练数据**
+
+五批全部构造完成后，合并这五份 `steps_labeled.jsonl`。根据文件现在的位置，选择下面一种方式。
+
+**如果五个文件仍在原来的位置**
+
+直接运行专用合并脚本：
+
+```bash
+python internal_time_series/build_data/5_merge_qwen3_8b_12_0.8_8192_steps.py
+```
+
+脚本会先检查五个文件是否都存在、每份是否为 1008 条，全部通过后按 `shard0_total40` 到 `shard4_total40` 的顺序合并，共 5040 条。输出文件为：
+
+```text
+internal_time_series/data/train/deepscaler_phases_12_0.8_8192/Qwen3-8B/steps_labeled_1-5040.jsonl
+```
+
+如果缺文件、条数不符或 JSON 内容有误，脚本会停止。
+
+**如果五个文件已经不在原来的位置**
+
+在任意位置新建一个 `merge` 文件夹，例如：
+
+```bash
+mkdir -p /srv/data/merge
+```
+
+把五份标注文件复制进去，保留它们现在各不相同的文件名，不用改成 `part_xx.jsonl`。文件夹里只放这次要合并的五个 JSONL 文件，不要混入 `summary.jsonl`、`steps.jsonl` 或其他结果文件。
+
+复制好后，在仓库上一级目录运行下面的命令，把 `/srv/data/merge` 换成你的实际路径：
+
+```bash
+python internal_time_series/build_data/5_merge_step_labeled_jsonls.py --folder /srv/data/merge --output internal_time_series/data/train/deepscaler_phases_12_0.8_8192/Qwen3-8B/steps_labeled_1-5040.jsonl
+```
+
+通用脚本会按文件名排序后合并，保留原有标注，运行时会打印合并顺序和总条数。完成后应为 **5040 条**。
+
+两种方式都保存到上面的 `steps_labeled_1-5040.jsonl`，已有同名输出会被替换。
+
+#### 1.4.2 使用合并后的数据训练七组模型
+
+合并完成后，使用同一份 `steps_labeled_1-5040.jsonl` 训练七组 Transformer。第一组为原始配置，后六组分别调整学习率、dropout、step 序列长度设置或模型维度，其余参数按下面的命令保持一致。所有实验均使用 5 折 GroupKFold，并按验证损失选择 checkpoint。
+
+训练前，确认下面这个实际运行的脚本中，混合损失权重已经恢复为 `HYBRID_ABSOLUTE_WEIGHT = 0.8`、`HYBRID_PAIRWISE_WEIGHT = 0.2`，避免沿用 1.3 的消融设置：
+
+```text
+internal_time_series/scripts/1_train_transformer_regress_phase_correctness_on_multi_dim_multi_source_trajectories_with_hybrid_loss_kford.py
+```
+
+下面七条命令分别使用 GPU `0`～`6`，每条命令使用一张卡。按服务器实际可用的 GPU 编号修改 `CUDA_VISIBLE_DEVICES`。可以逐条执行，也可以在不同终端分别启动；每组结果保存到各自的 `--output_dir`，待全部训练完成后再进行七组评测。
+
+```bash
+# GPU 0：原始配置
+CUDA_VISIBLE_DEVICES=0 python internal_time_series/scripts/1_train_transformer_regress_phase_correctness_on_multi_dim_multi_source_trajectories_with_hybrid_loss_kford.py --input_files internal_time_series/data/train/deepscaler_phases_12_0.8_8192/Qwen3-8B/steps_labeled_1-5040.jsonl --source_names Qwen3-8B --sampling_strategy proportional --selection_metric loss --loss_aggregation original --use_group_kfold --num_folds 5 --d_model 384 --nhead 12 --num_layers 8 --dim_feedforward 1536 --max_len 2048 --transformer_type causal --weight_decay 1e-3 --output_dir internal_time_series/results/train/phase_predict/12_0.8_8192/Qwen3-8B/Qwen3-8B_5000_transformer_prob_multi_dim_causal_hybrid_a0.8_p0.2_l8_h12_d384_dffn1536_r0.25_1e-6_b1 --dropout 0.25 --lr 1e-6 --batch_size 1
+
+# GPU 1：lr=2e-6
+CUDA_VISIBLE_DEVICES=1 python internal_time_series/scripts/1_train_transformer_regress_phase_correctness_on_multi_dim_multi_source_trajectories_with_hybrid_loss_kford.py --input_files internal_time_series/data/train/deepscaler_phases_12_0.8_8192/Qwen3-8B/steps_labeled_1-5040.jsonl --source_names Qwen3-8B --sampling_strategy proportional --selection_metric loss --loss_aggregation original --use_group_kfold --num_folds 5 --d_model 384 --nhead 12 --num_layers 8 --dim_feedforward 1536 --max_len 2048 --transformer_type causal --weight_decay 1e-3 --output_dir internal_time_series/results/train/phase_predict/12_0.8_8192/Qwen3-8B/Qwen3-8B_5000_transformer_prob_multi_dim_causal_hybrid_a0.8_p0.2_l8_h12_d384_dffn1536_r0.25_2e-6_b1 --dropout 0.25 --lr 2e-6 --batch_size 1
+
+# GPU 2：lr=5e-6
+CUDA_VISIBLE_DEVICES=2 python internal_time_series/scripts/1_train_transformer_regress_phase_correctness_on_multi_dim_multi_source_trajectories_with_hybrid_loss_kford.py --input_files internal_time_series/data/train/deepscaler_phases_12_0.8_8192/Qwen3-8B/steps_labeled_1-5040.jsonl --source_names Qwen3-8B --sampling_strategy proportional --selection_metric loss --loss_aggregation original --use_group_kfold --num_folds 5 --d_model 384 --nhead 12 --num_layers 8 --dim_feedforward 1536 --max_len 2048 --transformer_type causal --weight_decay 1e-3 --output_dir internal_time_series/results/train/phase_predict/12_0.8_8192/Qwen3-8B/Qwen3-8B_5000_transformer_prob_multi_dim_causal_hybrid_a0.8_p0.2_l8_h12_d384_dffn1536_r0.25_5e-6_b1 --dropout 0.25 --lr 5e-6 --batch_size 1
+
+# GPU 3：lr=5e-7
+CUDA_VISIBLE_DEVICES=3 python internal_time_series/scripts/1_train_transformer_regress_phase_correctness_on_multi_dim_multi_source_trajectories_with_hybrid_loss_kford.py --input_files internal_time_series/data/train/deepscaler_phases_12_0.8_8192/Qwen3-8B/steps_labeled_1-5040.jsonl --source_names Qwen3-8B --sampling_strategy proportional --selection_metric loss --loss_aggregation original --use_group_kfold --num_folds 5 --d_model 384 --nhead 12 --num_layers 8 --dim_feedforward 1536 --max_len 2048 --transformer_type causal --weight_decay 1e-3 --output_dir internal_time_series/results/train/phase_predict/12_0.8_8192/Qwen3-8B/Qwen3-8B_5000_transformer_prob_multi_dim_causal_hybrid_a0.8_p0.2_l8_h12_d384_dffn1536_r0.25_5e-7_b1 --dropout 0.25 --lr 5e-7 --batch_size 1
+
+# GPU 4：dropout=0.3
+CUDA_VISIBLE_DEVICES=4 python internal_time_series/scripts/1_train_transformer_regress_phase_correctness_on_multi_dim_multi_source_trajectories_with_hybrid_loss_kford.py --input_files internal_time_series/data/train/deepscaler_phases_12_0.8_8192/Qwen3-8B/steps_labeled_1-5040.jsonl --source_names Qwen3-8B --sampling_strategy proportional --selection_metric loss --loss_aggregation original --use_group_kfold --num_folds 5 --d_model 384 --nhead 12 --num_layers 8 --dim_feedforward 1536 --max_len 2048 --transformer_type causal --weight_decay 1e-3 --output_dir internal_time_series/results/train/phase_predict/12_0.8_8192/Qwen3-8B/Qwen3-8B_5000_transformer_prob_multi_dim_causal_hybrid_a0.8_p0.2_l8_h12_d384_dffn1536_r0.3_1e-6_b1 --dropout 0.3 --lr 1e-6 --batch_size 1
+
+# GPU 5：max_len=4096
+CUDA_VISIBLE_DEVICES=5 python internal_time_series/scripts/1_train_transformer_regress_phase_correctness_on_multi_dim_multi_source_trajectories_with_hybrid_loss_kford.py --input_files internal_time_series/data/train/deepscaler_phases_12_0.8_8192/Qwen3-8B/steps_labeled_1-5040.jsonl --source_names Qwen3-8B --sampling_strategy proportional --selection_metric loss --loss_aggregation original --use_group_kfold --num_folds 5 --d_model 384 --nhead 12 --num_layers 8 --dim_feedforward 1536 --max_len 4096 --transformer_type causal --weight_decay 1e-3 --output_dir internal_time_series/results/train/phase_predict/12_0.8_8192/Qwen3-8B/Qwen3-8B_5000_transformer_prob_multi_dim_causal_hybrid_a0.8_p0.2_l8_h12_d384_dffn1536_r0.25_1e-6_b1_maxlen4096 --dropout 0.25 --lr 1e-6 --batch_size 1
+
+# GPU 6：d_model=512、nhead=8、num_layers=8、dim_feedforward=2048
+CUDA_VISIBLE_DEVICES=6 python internal_time_series/scripts/1_train_transformer_regress_phase_correctness_on_multi_dim_multi_source_trajectories_with_hybrid_loss_kford.py --input_files internal_time_series/data/train/deepscaler_phases_12_0.8_8192/Qwen3-8B/steps_labeled_1-5040.jsonl --source_names Qwen3-8B --sampling_strategy proportional --selection_metric loss --loss_aggregation original --use_group_kfold --num_folds 5 --d_model 512 --nhead 8 --num_layers 8 --dim_feedforward 2048 --max_len 2048 --transformer_type causal --weight_decay 1e-3 --output_dir internal_time_series/results/train/phase_predict/12_0.8_8192/Qwen3-8B/Qwen3-8B_5000_transformer_prob_multi_dim_causal_hybrid_a0.8_p0.2_l8_h8_d512_dffn2048_r0.25_1e-6_b1 --dropout 0.25 --lr 1e-6 --batch_size 1
+```
+
+训练数据构造阶段的生成长度和上下文长度上限是 `8192`；这里的 `--max_len 2048` / `4096` 是 Transformer 的 step 序列位置编码长度设置。评测时使用的 LLM 生成长度和上下文长度上限另设为 `40960`。
+
+每组训练的 `best_model.pt`、`metrics.json` 等文件保存在对应的 `--output_dir` 中。七份评测 Bash 已分别指向上面七组训练目录的 checkpoint 和训练指标文件，无需手动改成同一个 checkpoint。
+
+#### 1.4.3 复制中间结果并进行七组 Best-of-N 评测
+
+训练完成后，先准备旧评测的中间结果，再复制到七组模型各自的评测目录，最后依次运行七份 Bash。下面的命令仍在仓库上一级目录运行。
+
+**（1）准备并复制可复用的中间结果**
+
+如果还没有旧评测结果，先按 1.2.1 第（4）步下载。复制脚本从 11 个 `{数据集名}_12_0.8` 目录下的以下旧实验文件夹读取缓存：
+
+```text
+Qwen3-8B_deepscaler5000_transformer_prob_multi_dim_causal_hybrid_a0.8_p0.2_l8_h12_d384_dffn1536_5000_r0.25_1e-6_b1
+```
+
+准备好后，运行：
+
+```bash
+python internal_time_series/scripts/copy_prm_output_dir.py
+```
+
+这条命令把旧实验的生成结果（含 token 置信度）和 token 熵缓存，复制到七份 Bash 的 `--output_dir` / `--bon_output_dir` 对应文件夹，共 11 个数据集、77 个目标目录、154 个缓存文件。复制脚本会自动识别独立评测、NaturalPlan 和 transformer_bon 的三种缓存布局，并保留相对路径。prepared 缓存及旧评分结果不复制，后续评测使用本次 checkpoint 重新打分。
+
+脚本会先检查所有源缓存和目标文件，再开始复制；缺少源文件或目标缓存已存在时会报错并停止。复制成功后无需再次运行，直接启动或恢复评测即可。
+
+**（2）检查模型路径和 GPU 分配**
+
+确认 `/mnt/wangchenglong/models/Qwen3-8B` 指向本机的 Qwen3-8B 模型，设置方法可参考 1.2.1 第（6）步；也可以同步修改七份 Bash 中的模型路径。确认七组训练目录中均已有 `best_model.pt` 和 `metrics.json`。
+
+每份 Bash 并发评测 11 个数据集，共使用 GPU `0`～`15`：AIME 使用 `0、1`，MATH 使用 `2、3`，GPQA Diamond 使用 `4、5`，calendar 使用 `6、7`，meeting 使用 `8、9`，其余六个任务依次使用 `10`～`15`。所有任务均为 TP=1，前五个任务为 DP=2，其余为 DP=1。需要调整时，同时修改 `run_on_gpu` 的可见 GPU 列表及对应的 `--gpus` / `--bon_gpus` 分组。
+
+**（3）依次运行七份评测 Bash**
+
+七份脚本使用相同的 GPU 分配，按下面顺序逐条运行，等上一份完成且成功后再启动下一份。每条命令会用对应的一个 checkpoint，完成 11 个数据集的 Best-of-N 评测。
+
+```bash
+# 评测原始配置
+bash internal_time_series/scripts/bash/test_transformer_best_of_n_Qwen3-8B_deepscaler5000_12_0.8_40960_l8_h12_d384_dffn1536_r0.25_1e-6_b1_on_Qwen3-8B.sh
+
+# 评测lr=2e-6
+bash internal_time_series/scripts/bash/test_transformer_best_of_n_Qwen3-8B_deepscaler5000_12_0.8_40960_l8_h12_d384_dffn1536_r0.25_2e-6_b1_on_Qwen3-8B.sh
+
+# 评测lr=5e-6
+bash internal_time_series/scripts/bash/test_transformer_best_of_n_Qwen3-8B_deepscaler5000_12_0.8_40960_l8_h12_d384_dffn1536_r0.25_5e-6_b1_on_Qwen3-8B.sh
+
+# 评测lr=5e-7
+bash internal_time_series/scripts/bash/test_transformer_best_of_n_Qwen3-8B_deepscaler5000_12_0.8_40960_l8_h12_d384_dffn1536_r0.25_5e-7_b1_on_Qwen3-8B.sh
+
+# 评测dropout=0.3
+bash internal_time_series/scripts/bash/test_transformer_best_of_n_Qwen3-8B_deepscaler5000_12_0.8_40960_l8_h12_d384_dffn1536_r0.3_1e-6_b1_on_Qwen3-8B.sh
+
+# 评测max_len=4096
+bash internal_time_series/scripts/bash/test_transformer_best_of_n_Qwen3-8B_deepscaler5000_12_0.8_40960_l8_h12_d384_dffn1536_r0.25_1e-6_b1_maxlen4096_on_Qwen3-8B.sh
+
+# 评测d_model=512、nhead=8、num_layers=8、dim_feedforward=2048
+bash internal_time_series/scripts/bash/test_transformer_best_of_n_Qwen3-8B_deepscaler5000_12_0.8_40960_l8_h8_d512_dffn2048_r0.25_1e-6_b1_on_Qwen3-8B.sh
+```
+
+本次评测使用 `original` 划分，目标 phase 数为 `12`，熵阈值为 `0.8`；生成长度和上下文长度上限均为 `40960`。七份 Bash 均已启用 `--resume` 或 `--bon_resume`，会读取复制的缓存继续运行，并比较 `N=1、2、4、8` 的效果。
+
+评测结果保存到以下目录中的 `metrics.json`：
+
+```text
+internal_time_series/results/eval/best_of_n_prms/Qwen3-8B/{数据集名}_12_0.8/{对应训练目录名}/metrics.json
+```
+
+各数据集的日志保存在 `internal_time_series/results/eval/logs/{Bash文件名去掉.sh}/{时间戳与进程号}/{数据集名}.log`。任务失败时，Bash 会输出对应日志位置并返回非零退出码；修复后重跑该 Bash 即可复用已有缓存继续评测。
 
 ---
 
