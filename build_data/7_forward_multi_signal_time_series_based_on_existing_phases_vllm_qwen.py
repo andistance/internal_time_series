@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 
-"""Teacher-forcing multi-signal extraction for already generated Qwen3 CoTs.
+"""Teacher-forcing multi-signal extraction for already generated CoTs.
 
-The script never samples new text.  It rebuilds the original Qwen3 prompt,
+The script never samples new text.  It rebuilds the original chat or plain prompt,
 feeds the saved response tokens through Transformers, and writes token-level
 logit/probability/entropy/</think>-attention signals plus step-level files.
 """
@@ -37,7 +37,9 @@ def parse_bool(x):
         return False
     raise argparse.ArgumentTypeError(f'invalid boolean: {x}')
 
-def build_prompt(problem, tokenizer, enable_thinking):
+def build_prompt(problem, tokenizer, enable_thinking, prompt_format='qwen'):
+    if prompt_format == 'plain':
+        return problem + PROMPT_SUFFIX
     messages = [{'role': 'user', 'content': problem + PROMPT_SUFFIX}]
     try:
         return tokenizer.apply_chat_template(messages, tokenize=False, add_generation_prompt=True, enable_thinking=enable_thinking)
@@ -338,8 +340,12 @@ def extract_one(rec, step_rec, tok, model, args):
     text = rec.get('full_output')
     if text is None:
         text = '\n\n'.join((s['step'] for s in step_rec.get('steps', [])))
-    prompt = build_prompt(problem, tok, args.enable_thinking)
-    pids = tok(prompt, add_special_tokens=False).input_ids
+    prompt_format = getattr(args, 'prompt_format', 'qwen')
+    prompt = build_prompt(problem, tok, args.enable_thinking, prompt_format)
+    # vLLM tokenizes the generic generation script's text prompt with special
+    # tokens enabled (including a tokenizer-defined BOS). Chat templates
+    # already include their own special tokens.
+    pids = tok(prompt, add_special_tokens=(prompt_format == 'plain')).input_ids
     st_ids = tok.encode('<think>', add_special_tokens=False)
     en_ids = tok.encode('</think>', add_special_tokens=False)
 
@@ -532,6 +538,8 @@ def main():
     p.add_argument('--step_jsonl', required=True)
     p.add_argument('--model_path', required=True)
     p.add_argument('--output_dir', default='.')
+    p.add_argument('--prompt_format', choices=('qwen', 'plain'), default='qwen',
+                   help='qwen: chat template; plain: problem + PROMPT_SUFFIX, as used for DeepSeek generation')
     p.add_argument('--enable_thinking', type=parse_bool, default=True)
     p.add_argument('--trust_remote_code', action='store_true')
     p.add_argument('--dtype', default='auto')

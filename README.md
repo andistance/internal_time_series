@@ -140,7 +140,7 @@ bash internal_time_series/scripts/bash/run_original_12_0.4_40960_phase_eval.sh
 bash internal_time_series/scripts/bash/run_original_12_1.2_40960_phase_eval.sh
 bash internal_time_series/scripts/bash/run_original_16_0.8_40960_phase_eval.sh
 ```
-### 1.3 自适应划分的分析实验
+### 1.3 自适应划分的分析实验（新增1.3.2）
 
 开始实验前，先从仓库上一级目录更新 GitHub 的 `main` 分支代码：
 
@@ -148,7 +148,7 @@ bash internal_time_series/scripts/bash/run_original_16_0.8_40960_phase_eval.sh
 git -C internal_time_series pull --ff-only origin main
 ```
 
-本节使用的代码包括三份训练 Python、`scripts/copy_prm_output_dir.py`、四份评测 Bash，以及 `scripts/3_best_of_n_via_phases_scores_qwen.py` 和它依赖的共享评测模块、数据集适配代码。请完整更新仓库，以同步训练头加载、缓存复用和自适应划分逻辑。训练数据、模型、checkpoint 和评测缓存需另行准备，位置见下文命令。
+本节使用的代码包括三份训练 Python、`build_data/7_forward_multi_signal_time_series_based_on_existing_phases_vllm_qwen.py`、`build_data/5_merge_qwen3_8b_adaptive_multi_signal_steps.py`、`scripts/copy_prm_output_dir.py`、四份评测 Bash，以及 `scripts/3_best_of_n_via_phases_scores_qwen.py` 和它依赖的共享评测模块、数据集适配代码。请完整更新仓库，以同步训练头加载、缓存复用和自适应划分逻辑。训练数据、模型、checkpoint 和评测缓存需另行准备，位置见下文命令。
 
 #### 1.3.1 不同训练方式的分析实验（已完成）
 
@@ -269,6 +269,166 @@ internal_time_series/results/eval/best_of_n_prms/Qwen3-8B/{数据集名}_0.12_50
 ```
 每次运行的各数据集日志保存在 `internal_time_series/results/eval/logs/{Bash文件名去掉.sh}/{时间戳与进程号}/{数据集名}.log`。若某个任务失败，Bash 会输出对应日志位置并返回非零退出码；修复后重跑该 Bash，复用已有缓存继续评测，无需再次执行复制命令。
 
+#### 1.3.2 信息提取阶段的分析实验（最新）
+
+本节复用 Qwen3-8B 已生成的同一批推理轨迹、自适应 phase 划分和 Monte Carlo 正确率标签，比较不同步骤信号以及低注意力 token 剪枝对训练效果的影响。先通过 forward 提取信号，再按类别合并数据，最后分别训练 12 组模型。名称中的“6000 条”实际为 **6048 条**，对应原始题库第 **1～5040、6049～7056** 题。下面在 Linux 服务器上使用 1.1 中的 Python 环境，所有命令都在 `internal_time_series` 仓库的上一级目录运行。
+
+**（1）确认原始输入文件仍在原来的位置**
+
+运行前，确保下表中的 14 个文件都已准备好，且每一行的 `summary.jsonl` 和 `steps_labeled.jsonl` 属于同一模型、同一 shard。`summary.jsonl` 提供已有的完整回答；forward 的 `--step_jsonl` 读取已经完成标注的 `steps_labeled.jsonl`，以保留 phase 信息和 `step_prospective_correctness` 标签。
+
+| 生成模型 | shard | 原始题库样本范围 | 条数 | 完整回答文件 | 已标注步骤文件 |
+| --- | --- | --- | ---: | --- | --- |
+| Qwen3-8B | `shard0_total80` | 1～504 | 504 | `internal_time_series/data/train/deepscaler_phases_0.12_500_16384/Qwen3-8B/shard0_total80/summary.jsonl` | `internal_time_series/data/train/deepscaler_phases_0.12_500_16384/Qwen3-8B/shard0_total80/steps_labeled.jsonl` |
+| Qwen3-8B | `shard1_total80` | 505～1008 | 504 | `internal_time_series/data/train/deepscaler_phases_0.12_500_16384/Qwen3-8B/shard1_total80/summary.jsonl` | `internal_time_series/data/train/deepscaler_phases_0.12_500_16384/Qwen3-8B/shard1_total80/steps_labeled.jsonl` |
+| Qwen3-8B | `shard1_total40` | 1009～2016 | 1008 | `internal_time_series/data/train/deepscaler_phases_0.12_500_16384/Qwen3-8B/shard1_total40/summary.jsonl` | `internal_time_series/data/train/deepscaler_phases_0.12_500_16384/Qwen3-8B/shard1_total40/steps_labeled.jsonl` |
+| Qwen3-8B | `shard2_total40` | 2017～3024 | 1008 | `internal_time_series/data/train/deepscaler_phases_0.12_500_16384/Qwen3-8B/shard2_total40/summary.jsonl` | `internal_time_series/data/train/deepscaler_phases_0.12_500_16384/Qwen3-8B/shard2_total40/steps_labeled.jsonl` |
+| Qwen3-8B | `shard3_total40` | 3025～4032 | 1008 | `internal_time_series/data/train/deepscaler_phases_0.12_500_16384/Qwen3-8B/shard3_total40/summary.jsonl` | `internal_time_series/data/train/deepscaler_phases_0.12_500_16384/Qwen3-8B/shard3_total40/steps_labeled.jsonl` |
+| Qwen3-8B | `shard4_total40` | 4033～5040 | 1008 | `internal_time_series/data/train/deepscaler_phases_0.12_500_16384/Qwen3-8B/shard4_total40/summary.jsonl` | `internal_time_series/data/train/deepscaler_phases_0.12_500_16384/Qwen3-8B/shard4_total40/steps_labeled.jsonl` |
+| Qwen3-8B | `shard6_total40` | 6049～7056 | 1008 | `internal_time_series/data/train/deepscaler_phases_0.12_500_16384/Qwen3-8B/shard6_total40/summary.jsonl` | `internal_time_series/data/train/deepscaler_phases_0.12_500_16384/Qwen3-8B/shard6_total40/steps_labeled.jsonl` |
+
+这些是原有数据的输入位置；若文件已迁移，请同步修改下面每条命令的 `--summary_jsonl` 和 `--step_jsonl`。同时确认 `/mnt/wangchenglong/models/Qwen3-8B` 是实际的 Qwen3-8B 模型目录，否则修改所有 forward 命令中的 `--model_path`。
+
+**（2）对七个 shard 分别执行 forward，重新构造多信号数据**
+
+下面七条命令使用 `build_data/7_forward_multi_signal_time_series_based_on_existing_phases_vllm_qwen.py`，将保存的回答重新送入 Qwen3-8B，提取 token 信号并汇总到已有步骤；不会重新采样回答，也不会重新划分 phase 或重做 Monte Carlo 标注。`logit` 对应步骤内的平均 log 概率，`prob` 对应几何平均概率，`entropy` 对应平均预测熵。每个 shard 输出未剪枝版本，以及按 `</think>` 注意力从低到高剔除 5%、10%、20% token 后重新计算的版本，共 12 类步骤文件，另保存 `token_details.jsonl`。剪枝只改变信号汇总所用的 token，不删除步骤文本或正确率标签。
+
+七条命令使用互不重叠的 GPU `16`～`31`，均为 TP=1、每张卡一个 DP，可分别在不同终端同时启动。`--gpus` 中的分号分开独立 worker；本次采用 BF16，信号计算参数固定为 `temperature=1.0`、`top_p=1.0`、`top_k=0`。
+
+```bash
+# GPU 16：forward 处理第 1～504 题，共 504 条，输出到 shard0_total80。
+python internal_time_series/build_data/7_forward_multi_signal_time_series_based_on_existing_phases_vllm_qwen.py --summary_jsonl internal_time_series/data/train/deepscaler_phases_0.12_500_16384/Qwen3-8B/shard0_total80/summary.jsonl --step_jsonl internal_time_series/data/train/deepscaler_phases_0.12_500_16384/Qwen3-8B/shard0_total80/steps_labeled.jsonl --model_path /mnt/wangchenglong/models/Qwen3-8B --output_dir internal_time_series/data/train/deepscaler_adaptive_phases_multi_signal/Qwen3-8B/shard0_total80 --prompt_format qwen --enable_thinking true --dtype bfloat16 --temperature 1.0 --top_p 1.0 --top_k 0 --attention_threshold "5,10,20" --gpus "16" --tensor_parallel_size 1
+
+# GPU 17：forward 处理第 505～1008 题，共 504 条，输出到 shard1_total80。
+python internal_time_series/build_data/7_forward_multi_signal_time_series_based_on_existing_phases_vllm_qwen.py --summary_jsonl internal_time_series/data/train/deepscaler_phases_0.12_500_16384/Qwen3-8B/shard1_total80/summary.jsonl --step_jsonl internal_time_series/data/train/deepscaler_phases_0.12_500_16384/Qwen3-8B/shard1_total80/steps_labeled.jsonl --model_path /mnt/wangchenglong/models/Qwen3-8B --output_dir internal_time_series/data/train/deepscaler_adaptive_phases_multi_signal/Qwen3-8B/shard1_total80 --prompt_format qwen --enable_thinking true --dtype bfloat16 --temperature 1.0 --top_p 1.0 --top_k 0 --attention_threshold "5,10,20" --gpus "17" --tensor_parallel_size 1
+
+# GPU 19、28：forward 处理第 1009～2016 题，共 1008 条，输出到 shard1_total40。
+python internal_time_series/build_data/7_forward_multi_signal_time_series_based_on_existing_phases_vllm_qwen.py --summary_jsonl internal_time_series/data/train/deepscaler_phases_0.12_500_16384/Qwen3-8B/shard1_total40/summary.jsonl --step_jsonl internal_time_series/data/train/deepscaler_phases_0.12_500_16384/Qwen3-8B/shard1_total40/steps_labeled.jsonl --model_path /mnt/wangchenglong/models/Qwen3-8B --output_dir internal_time_series/data/train/deepscaler_adaptive_phases_multi_signal/Qwen3-8B/shard1_total40 --prompt_format qwen --enable_thinking true --dtype bfloat16 --temperature 1.0 --top_p 1.0 --top_k 0 --attention_threshold "5,10,20" --gpus "19;28" --tensor_parallel_size 1
+
+# GPU 20、29：forward 处理第 2017～3024 题，共 1008 条，输出到 shard2_total40。
+python internal_time_series/build_data/7_forward_multi_signal_time_series_based_on_existing_phases_vllm_qwen.py --summary_jsonl internal_time_series/data/train/deepscaler_phases_0.12_500_16384/Qwen3-8B/shard2_total40/summary.jsonl --step_jsonl internal_time_series/data/train/deepscaler_phases_0.12_500_16384/Qwen3-8B/shard2_total40/steps_labeled.jsonl --model_path /mnt/wangchenglong/models/Qwen3-8B --output_dir internal_time_series/data/train/deepscaler_adaptive_phases_multi_signal/Qwen3-8B/shard2_total40 --prompt_format qwen --enable_thinking true --dtype bfloat16 --temperature 1.0 --top_p 1.0 --top_k 0 --attention_threshold "5,10,20" --gpus "20;29" --tensor_parallel_size 1
+
+# GPU 18、27：forward 处理第 3025～4032 题，共 1008 条，输出到 shard3_total40。
+python internal_time_series/build_data/7_forward_multi_signal_time_series_based_on_existing_phases_vllm_qwen.py --summary_jsonl internal_time_series/data/train/deepscaler_phases_0.12_500_16384/Qwen3-8B/shard3_total40/summary.jsonl --step_jsonl internal_time_series/data/train/deepscaler_phases_0.12_500_16384/Qwen3-8B/shard3_total40/steps_labeled.jsonl --model_path /mnt/wangchenglong/models/Qwen3-8B --output_dir internal_time_series/data/train/deepscaler_adaptive_phases_multi_signal/Qwen3-8B/shard3_total40 --prompt_format qwen --enable_thinking true --dtype bfloat16 --temperature 1.0 --top_p 1.0 --top_k 0 --attention_threshold "5,10,20" --gpus "18;27" --tensor_parallel_size 1
+
+# GPU 21、22、23、30：forward 处理第 4033～5040 题，共 1008 条，输出到 shard4_total40。
+python internal_time_series/build_data/7_forward_multi_signal_time_series_based_on_existing_phases_vllm_qwen.py --summary_jsonl internal_time_series/data/train/deepscaler_phases_0.12_500_16384/Qwen3-8B/shard4_total40/summary.jsonl --step_jsonl internal_time_series/data/train/deepscaler_phases_0.12_500_16384/Qwen3-8B/shard4_total40/steps_labeled.jsonl --model_path /mnt/wangchenglong/models/Qwen3-8B --output_dir internal_time_series/data/train/deepscaler_adaptive_phases_multi_signal/Qwen3-8B/shard4_total40 --prompt_format qwen --enable_thinking true --dtype bfloat16 --temperature 1.0 --top_p 1.0 --top_k 0 --attention_threshold "5,10,20" --gpus "21;22;23;30" --tensor_parallel_size 1
+
+# GPU 24、25、26、31：forward 处理第 6049～7056 题，共 1008 条，输出到 shard6_total40。
+python internal_time_series/build_data/7_forward_multi_signal_time_series_based_on_existing_phases_vllm_qwen.py --summary_jsonl internal_time_series/data/train/deepscaler_phases_0.12_500_16384/Qwen3-8B/shard6_total40/summary.jsonl --step_jsonl internal_time_series/data/train/deepscaler_phases_0.12_500_16384/Qwen3-8B/shard6_total40/steps_labeled.jsonl --model_path /mnt/wangchenglong/models/Qwen3-8B --output_dir internal_time_series/data/train/deepscaler_adaptive_phases_multi_signal/Qwen3-8B/shard6_total40 --prompt_format qwen --enable_thinking true --dtype bfloat16 --temperature 1.0 --top_p 1.0 --top_k 0 --attention_threshold "5,10,20" --gpus "24;25;26;31" --tensor_parallel_size 1
+```
+
+每条命令的结果保存在对应的 `internal_time_series/data/train/deepscaler_adaptive_phases_multi_signal/Qwen3-8B/{shard}/` 下。原始分片中的概率类文件名仍为 `steps_labeled_prob*.jsonl`；下一步合并时统一将这类输出命名为 `gprob`，表示几何平均概率。若 forward 中断，可在同一条命令末尾加 `--resume`，复用该输出目录已有的 token 明细继续处理。
+
+**（3）将七个 shard 按类别合并为 12 份训练数据**
+
+等七条 forward 命令全部完成后，运行下面的合并命令。脚本会先检查七个 shard 的 84 个步骤文件是否存在、JSON 是否有效及条数是否符合预期，再按原始题库顺序合并。每个类别合并为 **6048 条**，保留原有训练标签；`token_details.jsonl` 不参与合并。
+
+```bash
+python internal_time_series/build_data/5_merge_qwen3_8b_adaptive_multi_signal_steps.py
+```
+
+脚本合并本节 `0.12_500_16384` 配置的七个 Qwen3-8B shard。合并后的 12 个文件均保存在 `internal_time_series/data/train/deepscaler_adaptive_phases_multi_signal/Qwen3-8B/` 下，完整路径如下；已有同名输出会被替换：
+
+```text
+internal_time_series/data/train/deepscaler_adaptive_phases_multi_signal/Qwen3-8B/steps_labeled_1-5040_6049-7056_logit.jsonl
+internal_time_series/data/train/deepscaler_adaptive_phases_multi_signal/Qwen3-8B/steps_labeled_1-5040_6049-7056_entropy.jsonl
+internal_time_series/data/train/deepscaler_adaptive_phases_multi_signal/Qwen3-8B/steps_labeled_1-5040_6049-7056_gprob.jsonl
+internal_time_series/data/train/deepscaler_adaptive_phases_multi_signal/Qwen3-8B/steps_labeled_1-5040_6049-7056_logit_pruned_5pct.jsonl
+internal_time_series/data/train/deepscaler_adaptive_phases_multi_signal/Qwen3-8B/steps_labeled_1-5040_6049-7056_gprob_pruned_5pct.jsonl
+internal_time_series/data/train/deepscaler_adaptive_phases_multi_signal/Qwen3-8B/steps_labeled_1-5040_6049-7056_entropy_pruned_5pct.jsonl
+internal_time_series/data/train/deepscaler_adaptive_phases_multi_signal/Qwen3-8B/steps_labeled_1-5040_6049-7056_logit_pruned_10pct.jsonl
+internal_time_series/data/train/deepscaler_adaptive_phases_multi_signal/Qwen3-8B/steps_labeled_1-5040_6049-7056_gprob_pruned_10pct.jsonl
+internal_time_series/data/train/deepscaler_adaptive_phases_multi_signal/Qwen3-8B/steps_labeled_1-5040_6049-7056_entropy_pruned_10pct.jsonl
+internal_time_series/data/train/deepscaler_adaptive_phases_multi_signal/Qwen3-8B/steps_labeled_1-5040_6049-7056_logit_pruned_20pct.jsonl
+internal_time_series/data/train/deepscaler_adaptive_phases_multi_signal/Qwen3-8B/steps_labeled_1-5040_6049-7056_gprob_pruned_20pct.jsonl
+internal_time_series/data/train/deepscaler_adaptive_phases_multi_signal/Qwen3-8B/steps_labeled_1-5040_6049-7056_entropy_pruned_20pct.jsonl
+```
+
+**（4）分别训练 12 组模型**
+
+等数据构造与合并全部完成、forward 使用的 GPU 释放后，再启动下面的训练。十二条命令分别使用 GPU `16`～`27`，每条使用一张卡，可分别在不同终端同时运行。各组保持相同的模型规模、学习率、批大小与损失权重，均使用 5 折 GroupKFold，按验证损失选择 checkpoint，结果写入各自独立的 `--output_dir`。
+
+如果先前做过 1.3.1 的损失权重消融，先确认 `scripts/1_train_transformer_regress_phase_correctness_on_multi_dim_multi_source_trajectories_with_hybrid_loss_kford.py` 中的两个常量已恢复为以下值。目录名中的 `a0.8_p0.2` 不会自动设置实际训练权重：
+
+```python
+HYBRID_ABSOLUTE_WEIGHT = 0.8
+HYBRID_PAIRWISE_WEIGHT = 0.2
+```
+
+下面每条命令分别使用对应信号及剪枝比例的数据，训练一个步骤正确率回归模型。
+
+```bash
+# GPU 16：使用 logit，未剪枝 的步骤信号训练。
+CUDA_VISIBLE_DEVICES=16 python internal_time_series/scripts/1_train_transformer_regress_phase_correctness_on_multi_dim_multi_source_trajectories_with_hybrid_loss_kford.py --input_files internal_time_series/data/train/deepscaler_adaptive_phases_multi_signal/Qwen3-8B/steps_labeled_1-5040_6049-7056_logit.jsonl --source_names Qwen3-8B --sampling_strategy proportional --selection_metric loss --loss_aggregation original --use_group_kfold --num_folds 5 --d_model 384 --nhead 12 --num_layers 8 --dim_feedforward 1536 --max_len 4096 --transformer_type causal --weight_decay 1e-3 --output_dir internal_time_series/results/train/phase_adaptive_predict/0.12_500_16384/Qwen3-8B/Qwen3-8B_6000_transformer_logit_multi_dim_causal_hybrid_a0.8_p0.2_l8_h12_d384_dffn1536_r0.25_2e-6_b4 --dropout 0.25 --lr 2e-6 --batch_size 4
+
+# GPU 17：使用 entropy，未剪枝 的步骤信号训练。
+CUDA_VISIBLE_DEVICES=17 python internal_time_series/scripts/1_train_transformer_regress_phase_correctness_on_multi_dim_multi_source_trajectories_with_hybrid_loss_kford.py --input_files internal_time_series/data/train/deepscaler_adaptive_phases_multi_signal/Qwen3-8B/steps_labeled_1-5040_6049-7056_entropy.jsonl --source_names Qwen3-8B --sampling_strategy proportional --selection_metric loss --loss_aggregation original --use_group_kfold --num_folds 5 --d_model 384 --nhead 12 --num_layers 8 --dim_feedforward 1536 --max_len 4096 --transformer_type causal --weight_decay 1e-3 --output_dir internal_time_series/results/train/phase_adaptive_predict/0.12_500_16384/Qwen3-8B/Qwen3-8B_6000_transformer_entropy_multi_dim_causal_hybrid_a0.8_p0.2_l8_h12_d384_dffn1536_r0.25_2e-6_b4 --dropout 0.25 --lr 2e-6 --batch_size 4
+
+# GPU 18：使用 gprob，未剪枝 的步骤信号训练。
+CUDA_VISIBLE_DEVICES=18 python internal_time_series/scripts/1_train_transformer_regress_phase_correctness_on_multi_dim_multi_source_trajectories_with_hybrid_loss_kford.py --input_files internal_time_series/data/train/deepscaler_adaptive_phases_multi_signal/Qwen3-8B/steps_labeled_1-5040_6049-7056_gprob.jsonl --source_names Qwen3-8B --sampling_strategy proportional --selection_metric loss --loss_aggregation original --use_group_kfold --num_folds 5 --d_model 384 --nhead 12 --num_layers 8 --dim_feedforward 1536 --max_len 4096 --transformer_type causal --weight_decay 1e-3 --output_dir internal_time_series/results/train/phase_adaptive_predict/0.12_500_16384/Qwen3-8B/Qwen3-8B_6000_transformer_gprob_multi_dim_causal_hybrid_a0.8_p0.2_l8_h12_d384_dffn1536_r0.25_2e-6_b4 --dropout 0.25 --lr 2e-6 --batch_size 4
+
+# GPU 19：使用 logit，剪枝 5% 的步骤信号训练。
+CUDA_VISIBLE_DEVICES=19 python internal_time_series/scripts/1_train_transformer_regress_phase_correctness_on_multi_dim_multi_source_trajectories_with_hybrid_loss_kford.py --input_files internal_time_series/data/train/deepscaler_adaptive_phases_multi_signal/Qwen3-8B/steps_labeled_1-5040_6049-7056_logit_pruned_5pct.jsonl --source_names Qwen3-8B --sampling_strategy proportional --selection_metric loss --loss_aggregation original --use_group_kfold --num_folds 5 --d_model 384 --nhead 12 --num_layers 8 --dim_feedforward 1536 --max_len 4096 --transformer_type causal --weight_decay 1e-3 --output_dir internal_time_series/results/train/phase_adaptive_predict/0.12_500_16384/Qwen3-8B/Qwen3-8B_6000_transformer_logit_5pct_multi_dim_causal_hybrid_a0.8_p0.2_l8_h12_d384_dffn1536_r0.25_2e-6_b4 --dropout 0.25 --lr 2e-6 --batch_size 4
+
+# GPU 20：使用 gprob，剪枝 5% 的步骤信号训练。
+CUDA_VISIBLE_DEVICES=20 python internal_time_series/scripts/1_train_transformer_regress_phase_correctness_on_multi_dim_multi_source_trajectories_with_hybrid_loss_kford.py --input_files internal_time_series/data/train/deepscaler_adaptive_phases_multi_signal/Qwen3-8B/steps_labeled_1-5040_6049-7056_gprob_pruned_5pct.jsonl --source_names Qwen3-8B --sampling_strategy proportional --selection_metric loss --loss_aggregation original --use_group_kfold --num_folds 5 --d_model 384 --nhead 12 --num_layers 8 --dim_feedforward 1536 --max_len 4096 --transformer_type causal --weight_decay 1e-3 --output_dir internal_time_series/results/train/phase_adaptive_predict/0.12_500_16384/Qwen3-8B/Qwen3-8B_6000_transformer_gprob_5pct_multi_dim_causal_hybrid_a0.8_p0.2_l8_h12_d384_dffn1536_r0.25_2e-6_b4 --dropout 0.25 --lr 2e-6 --batch_size 4
+
+# GPU 21：使用 entropy，剪枝 5% 的步骤信号训练。
+CUDA_VISIBLE_DEVICES=21 python internal_time_series/scripts/1_train_transformer_regress_phase_correctness_on_multi_dim_multi_source_trajectories_with_hybrid_loss_kford.py --input_files internal_time_series/data/train/deepscaler_adaptive_phases_multi_signal/Qwen3-8B/steps_labeled_1-5040_6049-7056_entropy_pruned_5pct.jsonl --source_names Qwen3-8B --sampling_strategy proportional --selection_metric loss --loss_aggregation original --use_group_kfold --num_folds 5 --d_model 384 --nhead 12 --num_layers 8 --dim_feedforward 1536 --max_len 4096 --transformer_type causal --weight_decay 1e-3 --output_dir internal_time_series/results/train/phase_adaptive_predict/0.12_500_16384/Qwen3-8B/Qwen3-8B_6000_transformer_entropy_5pct_multi_dim_causal_hybrid_a0.8_p0.2_l8_h12_d384_dffn1536_r0.25_2e-6_b4 --dropout 0.25 --lr 2e-6 --batch_size 4
+
+# GPU 22：使用 logit，剪枝 10% 的步骤信号训练。
+CUDA_VISIBLE_DEVICES=22 python internal_time_series/scripts/1_train_transformer_regress_phase_correctness_on_multi_dim_multi_source_trajectories_with_hybrid_loss_kford.py --input_files internal_time_series/data/train/deepscaler_adaptive_phases_multi_signal/Qwen3-8B/steps_labeled_1-5040_6049-7056_logit_pruned_10pct.jsonl --source_names Qwen3-8B --sampling_strategy proportional --selection_metric loss --loss_aggregation original --use_group_kfold --num_folds 5 --d_model 384 --nhead 12 --num_layers 8 --dim_feedforward 1536 --max_len 4096 --transformer_type causal --weight_decay 1e-3 --output_dir internal_time_series/results/train/phase_adaptive_predict/0.12_500_16384/Qwen3-8B/Qwen3-8B_6000_transformer_logit_10pct_multi_dim_causal_hybrid_a0.8_p0.2_l8_h12_d384_dffn1536_r0.25_2e-6_b4 --dropout 0.25 --lr 2e-6 --batch_size 4
+
+# GPU 23：使用 gprob，剪枝 10% 的步骤信号训练。
+CUDA_VISIBLE_DEVICES=23 python internal_time_series/scripts/1_train_transformer_regress_phase_correctness_on_multi_dim_multi_source_trajectories_with_hybrid_loss_kford.py --input_files internal_time_series/data/train/deepscaler_adaptive_phases_multi_signal/Qwen3-8B/steps_labeled_1-5040_6049-7056_gprob_pruned_10pct.jsonl --source_names Qwen3-8B --sampling_strategy proportional --selection_metric loss --loss_aggregation original --use_group_kfold --num_folds 5 --d_model 384 --nhead 12 --num_layers 8 --dim_feedforward 1536 --max_len 4096 --transformer_type causal --weight_decay 1e-3 --output_dir internal_time_series/results/train/phase_adaptive_predict/0.12_500_16384/Qwen3-8B/Qwen3-8B_6000_transformer_gprob_10pct_multi_dim_causal_hybrid_a0.8_p0.2_l8_h12_d384_dffn1536_r0.25_2e-6_b4 --dropout 0.25 --lr 2e-6 --batch_size 4
+
+# GPU 24：使用 entropy，剪枝 10% 的步骤信号训练。
+CUDA_VISIBLE_DEVICES=24 python internal_time_series/scripts/1_train_transformer_regress_phase_correctness_on_multi_dim_multi_source_trajectories_with_hybrid_loss_kford.py --input_files internal_time_series/data/train/deepscaler_adaptive_phases_multi_signal/Qwen3-8B/steps_labeled_1-5040_6049-7056_entropy_pruned_10pct.jsonl --source_names Qwen3-8B --sampling_strategy proportional --selection_metric loss --loss_aggregation original --use_group_kfold --num_folds 5 --d_model 384 --nhead 12 --num_layers 8 --dim_feedforward 1536 --max_len 4096 --transformer_type causal --weight_decay 1e-3 --output_dir internal_time_series/results/train/phase_adaptive_predict/0.12_500_16384/Qwen3-8B/Qwen3-8B_6000_transformer_entropy_10pct_multi_dim_causal_hybrid_a0.8_p0.2_l8_h12_d384_dffn1536_r0.25_2e-6_b4 --dropout 0.25 --lr 2e-6 --batch_size 4
+
+# GPU 25：使用 logit，剪枝 20% 的步骤信号训练。
+CUDA_VISIBLE_DEVICES=25 python internal_time_series/scripts/1_train_transformer_regress_phase_correctness_on_multi_dim_multi_source_trajectories_with_hybrid_loss_kford.py --input_files internal_time_series/data/train/deepscaler_adaptive_phases_multi_signal/Qwen3-8B/steps_labeled_1-5040_6049-7056_logit_pruned_20pct.jsonl --source_names Qwen3-8B --sampling_strategy proportional --selection_metric loss --loss_aggregation original --use_group_kfold --num_folds 5 --d_model 384 --nhead 12 --num_layers 8 --dim_feedforward 1536 --max_len 4096 --transformer_type causal --weight_decay 1e-3 --output_dir internal_time_series/results/train/phase_adaptive_predict/0.12_500_16384/Qwen3-8B/Qwen3-8B_6000_transformer_logit_20pct_multi_dim_causal_hybrid_a0.8_p0.2_l8_h12_d384_dffn1536_r0.25_2e-6_b4 --dropout 0.25 --lr 2e-6 --batch_size 4
+
+# GPU 26：使用 gprob，剪枝 20% 的步骤信号训练。
+CUDA_VISIBLE_DEVICES=26 python internal_time_series/scripts/1_train_transformer_regress_phase_correctness_on_multi_dim_multi_source_trajectories_with_hybrid_loss_kford.py --input_files internal_time_series/data/train/deepscaler_adaptive_phases_multi_signal/Qwen3-8B/steps_labeled_1-5040_6049-7056_gprob_pruned_20pct.jsonl --source_names Qwen3-8B --sampling_strategy proportional --selection_metric loss --loss_aggregation original --use_group_kfold --num_folds 5 --d_model 384 --nhead 12 --num_layers 8 --dim_feedforward 1536 --max_len 4096 --transformer_type causal --weight_decay 1e-3 --output_dir internal_time_series/results/train/phase_adaptive_predict/0.12_500_16384/Qwen3-8B/Qwen3-8B_6000_transformer_gprob_20pct_multi_dim_causal_hybrid_a0.8_p0.2_l8_h12_d384_dffn1536_r0.25_2e-6_b4 --dropout 0.25 --lr 2e-6 --batch_size 4
+
+# GPU 27：使用 entropy，剪枝 20% 的步骤信号训练。
+CUDA_VISIBLE_DEVICES=27 python internal_time_series/scripts/1_train_transformer_regress_phase_correctness_on_multi_dim_multi_source_trajectories_with_hybrid_loss_kford.py --input_files internal_time_series/data/train/deepscaler_adaptive_phases_multi_signal/Qwen3-8B/steps_labeled_1-5040_6049-7056_entropy_pruned_20pct.jsonl --source_names Qwen3-8B --sampling_strategy proportional --selection_metric loss --loss_aggregation original --use_group_kfold --num_folds 5 --d_model 384 --nhead 12 --num_layers 8 --dim_feedforward 1536 --max_len 4096 --transformer_type causal --weight_decay 1e-3 --output_dir internal_time_series/results/train/phase_adaptive_predict/0.12_500_16384/Qwen3-8B/Qwen3-8B_6000_transformer_entropy_20pct_multi_dim_causal_hybrid_a0.8_p0.2_l8_h12_d384_dffn1536_r0.25_2e-6_b4 --dropout 0.25 --lr 2e-6 --batch_size 4
+```
+
+训练完成后，在各组 `--output_dir` 中查看 `metrics.json`、`cross_validation_metrics.csv` 和 `best_model.pt`，比较三种信号及不同剪枝比例的训练效果。
+
+**（5）复制三组评测需要的中间结果**
+
+下面先评测未剪枝的 entropy、gprob、logit 三组 checkpoint。确认对应训练目录中的 `best_model.pt` 和 `metrics.json` 已准备好，再从仓库上一级目录运行：
+
+```bash
+python internal_time_series/scripts/copy_prm_output_dir_entropy_gprob_logit.py
+```
+
+脚本会从 11 个 `{数据集名}_0.12_500_16384` 目录下的旧 5000 条训练数据 checkpoint 评测目录中，将生成结果和 token 熵缓存复制到这三组各自的评测文件夹，共复制 66 个文件。源文件缺失或目标文件已经存在时会停止；复制完成后，直接运行下面的评测命令，不需要重复复制。
+
+**（6）依次运行三个Best-of-N评测脚本**
+
+确保GPU的配置和当前服务器上可用的GPU编号一致，每个命令的DP和TP策略最好保持不变。这三个脚本使用相同的 GPU，请逐条运行，等上一条完成且成功后再执行下一条，**不要同时启动三个 Bash**。每份 Bash 内部会并发运行 11 个数据集的评测。
+
+```bash
+# 先评测 entropy。
+bash internal_time_series/scripts/bash/test_transformer_best_of_n_Qwen3-8B_deepscaler6000_0.12_500_16384_entropy_l8_h12_d384_dffn1536_r0.25_2e-6_b4_on_Qwen3-8B.sh
+
+# entropy 完成后，再评测 gprob。
+bash internal_time_series/scripts/bash/test_transformer_best_of_n_Qwen3-8B_deepscaler6000_0.12_500_16384_gprob_l8_h12_d384_dffn1536_r0.25_2e-6_b4_on_Qwen3-8B.sh
+
+# gprob 完成后，最后评测 logit。
+bash internal_time_series/scripts/bash/test_transformer_best_of_n_Qwen3-8B_deepscaler6000_0.12_500_16384_logit_l8_h12_d384_dffn1536_r0.25_2e-6_b4_on_Qwen3-8B.sh
+```
+
+三个脚本都已开启断点续跑，会复用刚才复制的候选回答，再提取对应信号并用各自的 checkpoint 打分。评测结果保存在：
+
+```text
+internal_time_series/results/eval/best_of_n_prms/Qwen3-8B/{数据集名}_0.12_500_16384/{对应checkpoint目录名}/metrics.json
+```
+
 ### 1.4 构造5000条12_0.8训练数据、训练并评测
 
 本次使用 Qwen3-8B，采用 `12_0.8_8192` 配置构造训练数据：使用 `original` 划分，目标 phase 数为 `12`，熵阈值为 `0.8`；生成和 Monte Carlo 标注的 `max_tokens`、`max_model_len` 均为 `8192`。分五批构造，每批 1008 条，实际共 **5040 条**。下面的命令都在 `internal_time_series` 仓库的上一级目录运行。
@@ -281,7 +441,7 @@ internal_time_series/results/eval/best_of_n_prms/Qwen3-8B/{数据集名}_0.12_50
 git -C internal_time_series pull --ff-only origin main
 ```
 
-完整更新仓库后再执行下列命令，以同步五份数据构造 Bash、两份合并脚本、训练代码、缓存复制脚本、七份评测 Bash 及其本地依赖。模型、题库、训练数据和评测缓存的位置仍按下文配置。
+完整更新仓库后再执行下列命令，以同步五份数据构造 Bash、通用合并脚本、训练代码、缓存复制脚本、七份评测 Bash 及其本地依赖。模型、题库、训练数据和评测缓存的位置仍按下文配置。
 
 **（1）构造五批训练数据**
 
