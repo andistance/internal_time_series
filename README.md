@@ -1,6 +1,6 @@
 # 推理轨迹数据构造
 
-当前实验包括六个 PRM 在 `40960` 长度下的 Best-of-N 评测，以及自适应划分下不同训练方式的分析。PRM 评测流程见 1.2，自适应划分的分析实验见 1.3，5000 条 `12_0.8` 训练数据的构造、训练与评测见 1.4，构造训练数据代码的参数说明见第 2 节，历史实验流程见 README 备份。
+当前实验包括六个 PRM 在 `40960` 长度下的 Best-of-N 评测，以及自适应划分下不同训练方式的分析。PRM 评测流程见 1.2，自适应划分的分析实验见 1.3，5000 条 `12_0.8` 训练数据的构造、训练与评测见 1.4，ReProbe UHead 的 phase 级 Best-of-N 评测见 1.5，构造训练数据代码的参数说明见第 2 节，历史实验流程见 README 备份。
 
 ## 1. 安装、运行与使用说明
 
@@ -665,6 +665,99 @@ internal_time_series/results/eval/best_of_n_prms/Qwen3-8B/{数据集名}_12_0.8/
 ```
 
 各数据集的日志保存在 `internal_time_series/results/eval/logs/{Bash文件名去掉.sh}/{时间戳与进程号}/{数据集名}.log`。任务失败时，Bash 会输出对应日志位置并返回非零退出码；修复后重跑该 Bash 即可复用已有缓存继续评测。
+
+### 1.5 使用ReProbe UHead进行phase级Best-of-N评测
+
+本节使用 ReProbe 的 UHead 对已有 Qwen3-8B rollout 做 teacher-forcing Forward，为每个 step 计算不确定性分数，再只取 `phase_frontier == 2` 的 step 作为各 phase 的得分，分别使用 `product`、`min`、`mean`、`last` 聚合后进行 `N=1、2、4、8` 的 Best-of-N 评测。AIME 和 MATH 不在本次任务中下载或评测；下面只处理 `calendar`、`causal_judgement`、`gpqa_diamond`、`livecodebench_v6`、`logical_deduction_five_objects`、`meeting` 六个数据集。所有命令都在 `internal_time_series` 仓库的上一级目录运行。
+
+**（1）安装 ReProbe 运行依赖**
+
+完整的 ReProbe 代码已经放在仓库的 `internal_time_series/ReProbe/` 中。进入评测前，先安装该目录的依赖：
+
+```bash
+python -m pip install -r internal_time_series/ReProbe/requirements.txt
+```
+
+评测命令会从 `internal_time_series/ReProbe` 直接运行本地 `bestofn_optimized` 和 `luh` 模块，不需要另外克隆 ReProbe 官方仓库。
+
+**（2）安装并登录 ModelScope**
+
+如果还没有安装 ModelScope，先运行：
+
+```bash
+python -m pip install modelscope
+```
+
+登录 ModelScope 以访问数据仓库。不要把可用 token 写入 README 或提交到 Git；运行时把下面的占位符换成自己的 token：
+
+```bash
+modelscope login --token "你的ModelScope_token"
+```
+
+**（3）下载六个数据集可复用的中间结果**
+
+下面的命令将中间结果下载到当前仓库的 `internal_time_series/results/eval/best_of_n_prms/Qwen3-8B/`。其中每个数据集目录内都包含本次 ReProbe 评测读取的 `summary.jsonl` 和 `steps.jsonl`。AIME 和 MATH 已明确排除，不需要下载。
+
+```bash
+modelscope download --dataset andistance/internal_time_series --local_dir internal_time_series --include "results/eval/best_of_n_prms/Qwen3-8B/calendar/Qwen3-8B_deepscaler5000_transformer_prob_multi_dim_causal_hybrid_a0.8_p0.2_l8_h12_d384_dffn1536_5000_r0.25_1e-6_b1/**" "results/eval/best_of_n_prms/Qwen3-8B/causal_judgement/Qwen3-8B_deepscaler5000_transformer_prob_multi_dim_causal_hybrid_a0.8_p0.2_l8_h12_d384_dffn1536_5000_r0.25_1e-6_b1/**" "results/eval/best_of_n_prms/Qwen3-8B/gpqa_diamond/Qwen3-8B_deepscaler5000_transformer_prob_multi_dim_causal_hybrid_a0.8_p0.2_l8_h12_d384_dffn1536_5000_r0.25_1e-6_b1/**" "results/eval/best_of_n_prms/Qwen3-8B/livecodebench_v6/Qwen3-8B_deepscaler5000_transformer_prob_multi_dim_causal_hybrid_a0.8_p0.2_l8_h12_d384_dffn1536_5000_r0.25_1e-6_b1/**" "results/eval/best_of_n_prms/Qwen3-8B/logical_deduction_five_objects/Qwen3-8B_deepscaler5000_transformer_prob_multi_dim_causal_hybrid_a0.8_p0.2_l8_h12_d384_dffn1536_5000_r0.25_1e-6_b1/**" "results/eval/best_of_n_prms/Qwen3-8B/meeting/Qwen3-8B_deepscaler5000_transformer_prob_multi_dim_causal_hybrid_a0.8_p0.2_l8_h12_d384_dffn1536_5000_r0.25_1e-6_b1/**"
+```
+
+下载完成后，每个数据集的输入文件位于：
+
+```text
+internal_time_series/results/eval/best_of_n_prms/Qwen3-8B/{数据集名}/Qwen3-8B_deepscaler5000_transformer_prob_multi_dim_causal_hybrid_a0.8_p0.2_l8_h12_d384_dffn1536_5000_r0.25_1e-6_b1/summary.jsonl
+internal_time_series/results/eval/best_of_n_prms/Qwen3-8B/{数据集名}/Qwen3-8B_deepscaler5000_transformer_prob_multi_dim_causal_hybrid_a0.8_p0.2_l8_h12_d384_dffn1536_5000_r0.25_1e-6_b1/steps.jsonl
+```
+
+**（4）从 Hugging Face 下载 ReProbe UHead**
+
+如果当前环境还没有 Hugging Face Hub CLI，先安装或更新 `huggingface_hub`：
+
+```bash
+python -m pip install -U huggingface_hub
+```
+
+然后把 `JingweiNi/ReProbe_Qwen3-8B_DeepSeek_anno` 下载到本机的 `{local_base_path}/models/ReProbe_Qwen3-8B_DeepSeek_anno`。其中 `{local_base_path}` 是本地 `models` 文件夹的上一级路径，例如填写 `/data/prm` 时，模型会保存到 `/data/prm/models/ReProbe_Qwen3-8B_DeepSeek_anno`：
+
+```bash
+hf download JingweiNi/ReProbe_Qwen3-8B_DeepSeek_anno --local-dir "{local_base_path}/models/ReProbe_Qwen3-8B_DeepSeek_anno"
+```
+
+下载完成后，该目录中应包含 ReProbe UHead 的 `config.yaml` 和 `weights.pth`。运行评测脚本时，需要通过 `UHEAD_PATH` 把这个实际目录传给脚本。
+
+**（5）检查本地路径和 GPU 分配**
+
+评测脚本为：
+
+```text
+internal_time_series/scripts/run_reprobe_phase_uhead_bon.sh
+```
+
+脚本启动后会先执行 `cd internal_time_series/ReProbe`，所以必须从 `internal_time_series` 的上一级目录运行。运行命令中的 `REPROBE_ROOT` 必须改为当前本机 `internal_time_series/ReProbe` 文件夹的真实绝对路径；脚本由此得到数据根目录，不依赖仓库外部目录名称。还要把 `MODEL_PATH` 改为本机 Qwen3-8B 的实际路径，并将 `UHEAD_PATH` 设为第（4）步使用的 `{local_base_path}/models/ReProbe_Qwen3-8B_DeepSeek_anno` 真实绝对路径。
+
+脚本默认同时使用六张 GPU，每张 GPU 独立运行一个数据集：GPU `0`～`5` 依次对应 `calendar`、`causal_judgement`、`gpqa_diamond`、`livecodebench_v6`、`logical_deduction_five_objects`、`meeting`。每个任务均为 TP=1，六个任务同时启动，主脚本等待全部任务结束。若本机可用编号不同，修改运行命令中的 `GPU_IDS`，并提供恰好六个以空格分隔且互不重复的 GPU 编号。
+
+**（6）并行运行六个数据集的评测**
+
+先修改下面命令中的三个绝对路径，再从仓库上一级目录运行：
+
+```bash
+REPROBE_ROOT="/你的绝对路径/internal_time_series/ReProbe" MODEL_PATH="/你的模型路径/Qwen3-8B" UHEAD_PATH="{local_base_path}/models/ReProbe_Qwen3-8B_DeepSeek_anno" GPU_IDS="0 1 2 3 4 5" bash internal_time_series/scripts/run_reprobe_phase_uhead_bon.sh
+```
+
+脚本会在占用 GPU 前一次性检查六组 `summary.jsonl`、`steps.jsonl`、基础模型和 UHead 是否存在。每个任务都启用 `--resume`，Forward 特征和 UHead 分数以 rollout 为粒度保存在对应输出目录的 `_reprobe_cache/` 中；中断后重新运行同一条命令即可按 rollout 恢复。
+
+每个数据集的最终结果保存在：
+
+```text
+internal_time_series/results/eval/best_of_n_prms/Qwen3-8B/{数据集名}/ReProbe_Qwen3-8B_DeepSeek_anno_phases/
+```
+
+其中包括 `summary.jsonl`、`steps.jsonl`、`phase_scores_checkpoint.jsonl`、`metrics.csv`、`details_1.csv`、`details_2.csv`、`details_4.csv`、`details_8.csv`、`metrics.png` 和 `errors.jsonl`。六个并行任务的终端输出分别保存在：
+
+```text
+internal_time_series/results/eval/logs/reprobe_phase_uhead_bon/{数据集名}.log
+```
 
 ---
 
