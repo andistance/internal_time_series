@@ -10,6 +10,7 @@ import numpy as np
 _RUNTIMES = {
     "3_best_of_n_via_phases_scores.py",
     "3_best_of_n_via_phases_scores_qwen.py",
+    "3_best_of_n_via_steps_scores_qwen.py",
     "3_best_of_n_via_phases_scores_qwen_sampled.py",
     "3_best_of_n_via_phases_scores_qwen_vllm_multi_signal.py",
 }
@@ -77,9 +78,12 @@ def copy_steps(steps):
     return copy.deepcopy(steps)
 
 
-def prepare_value_items(legacy, records, normalizer, transformer_type):
+def prepare_value_items(legacy, records, normalizer, transformer_type, *, step_scoring=False):
     items = []
     for prepared in records:
+        if step_scoring or getattr(legacy, "STEP_SCORING", False):
+            from .step_transformer import as_step_record
+            prepared = as_step_record(prepared)
         if prepared.get("status") != "ok":
             raise ValueError(prepared.get("error", "Candidate preparation failed"))
         features = normalizer.transform_one(build_value_features(legacy, prepared, transformer_type))
@@ -92,6 +96,9 @@ def prepare_value_items(legacy, records, normalizer, transformer_type):
 
 def attach_phase_scores(legacy, steps, phase_ranges, predictions):
     """Reuse the FP64 input array, retaining each original prefix reduction."""
+    if getattr(legacy, "STEP_SCORING", False):
+        from .step_transformer import attach_step_scores
+        return attach_step_scores(steps, phase_ranges, predictions)
     original = legacy.attach_phase_scores_to_steps
     aggregate = getattr(legacy, "aggregate_phase_scores", None)
     codes = (getattr(original, "__code__", None), getattr(aggregate, "__code__", None))

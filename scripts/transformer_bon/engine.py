@@ -740,7 +740,7 @@ class BestOfNService:
                         response_token_ids=record["response_token_ids"],
                         chunk_size=args.entropy_chunk_size,
                     )
-                    if getattr(args, "prm_step_scoring", False):
+                    if getattr(args, "prm_step_scoring", False) or getattr(args, "transformer_step_scoring", False):
                         from .step_prm import build_step_prepared_record
                         prepared_record = build_step_prepared_record(legacy, record, tokenizer, entropies, args)
                     else:
@@ -831,6 +831,7 @@ class BestOfNService:
         # through candidates_by_index below.
         valid_items = _value_items if _value_items is not None else prepare_value_items(
             legacy, prepared_records, normalizer, self._value_transformer_type or "bidirectional",
+            **({"step_scoring": True} if getattr(args, "transformer_step_scoring", False) else {}),
         )
         for batch_start in range(0, len(valid_items), args.scoring_batch_size):
             batch_items = valid_items[
@@ -885,11 +886,17 @@ class BestOfNService:
                     steps = copy_steps(prepared["steps"])
                     for step, prediction in zip(steps, step_predictions):
                         step["trajectory_model_step_score"] = prediction
-                    phase_scores, final_scores = attach_phase_scores(
-                        legacy, steps,
-                        prepared["phase_ranges"],
-                        step_predictions,
-                    )
+                    if getattr(args, "transformer_step_scoring", False):
+                        from .step_transformer import attach_step_scores
+                        phase_scores, final_scores = attach_step_scores(
+                            steps, prepared["phase_ranges"], step_predictions,
+                        )
+                    else:
+                        phase_scores, final_scores = attach_phase_scores(
+                            legacy, steps,
+                            prepared["phase_ranges"],
+                            step_predictions,
+                        )
                     common = {
                         "sample_idx": _sample_index(request),
                         "sequence_idx": sequence_idx,
@@ -1173,7 +1180,7 @@ class BestOfNService:
                     if progress is not None:
                         progress.update()
 
-                if getattr(args, "prm_step_scoring", False):
+                if getattr(args, "prm_step_scoring", False) or getattr(args, "transformer_step_scoring", False):
                     from .step_prm import run_step_preparation
                     run_step_preparation(args, PhaseTasks(records, cached, cache_key), legacy,
                                          persist_phase, complete_phase)
@@ -1278,6 +1285,7 @@ class BestOfNService:
                     feature_started = profile.start()
                     features = prepare_value_items(
                         legacy, records, normalizer, self._value_transformer_type or "bidirectional",
+                        **({"step_scoring": True} if getattr(args, "transformer_step_scoring", False) else {}),
                     )
                     profile.add("features", feature_started)
                     yield request_by_id[str(entry["request_id"])], records, features

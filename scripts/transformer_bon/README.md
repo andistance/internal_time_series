@@ -562,3 +562,44 @@ plus `.token_entropies.jsonl`. For NaturalPlan the generation file remains under
 `.staging/`, while its entropy file belongs in the output root. Do not carry over
 old phase/final/PRM score files to the new experiment directory. The new cache
 continues to validate prompt and response IDs if an overwrite regenerates outputs.
+
+
+## Step transformer Best-of-N
+
+Use these entries with the same arguments as the corresponding phase entries:
+
+- Math: `scripts/3_best_of_n_via_steps_scores_qwen.py`
+- GPQA: `GPQA/baselines/run_step_transformer_bon.py`
+- BBH: `BBH/run_step_transformer_bon.py`
+- NaturalPlan: `NaturalPlan/evaluate_calendar_scheduling_step_transformer.py`,
+  `NaturalPlan/evaluate_meeting_planning_step_transformer.py`, and
+  `NaturalPlan/evaluate_trip_planning_step_transformer.py`.
+
+Each nonempty paragraph separated by literal `\n\n` contributes one score,
+including paragraphs after `</think>`. Features, normalization, checkpoint
+loading, generation parameters, batching, grading, nested-n selection, output
+filenames and field names are shared with the phase implementation. NaturalPlan
+continues to default to `--score_model transformer`. The phase partition
+arguments are still accepted for command compatibility, but do not determine
+step boundaries. The original entries continue to use phase scoring.
+
+The existing `phase_ranges` field contains `[[1,1], [2,2], ...]`; `phase_scores`
+contains every step prediction, and the existing per-step `phase_*` fields
+contain its score and cumulative aggregates. Final product/min/mean/last scores
+use the original FP64 reductions. Prefix aggregates use linear cumulative
+operations (possible last-bit rounding differences from independent prefix
+reductions), avoiding quadratic CPU work on long trajectories. Value-model
+forward batches are unchanged: there is no separate forward per step. Phase
+boundary sorting and structure-cache writes are skipped. Exact entropy and
+its existing save option remain unchanged to preserve output contents. Extra
+score metadata grows linearly with the number of steps.
+
+Use a separate output directory for step results. Prepared phase inputs and
+generation/entropy checkpoints can be reused; phase-prepared ranges are
+converted in memory without rewriting the source. `--resume` refuses completed
+phase summary scores that are not already singleton ranges; use a new output
+directory or the existing overwrite option to compute step scores instead.
+
+The package exports `StepTransformerBestOfNConfig` and
+`StepTransformerBestOfNService` with the same configuration fields and service
+API as `BestOfNConfig` and `BestOfNService`.

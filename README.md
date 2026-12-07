@@ -1,6 +1,6 @@
 # 推理轨迹数据构造
 
-当前实验包括六个 PRM 在 `40960` 长度下的 Best-of-N 评测，以及自适应划分下不同训练方式的分析。PRM 评测流程见 1.2，自适应划分的分析实验见 1.3，5000 条 `12_0.8` 训练数据的构造、训练与评测见 1.4，ReProbe UHead 的 phase 级 Best-of-N 评测见 1.5，构造训练数据代码的参数说明见第 2 节，历史实验流程见 README 备份。
+当前实验包括六个 PRM 在 `40960` 长度下的 Best-of-N 评测，以及自适应划分下不同训练方式的分析。PRM 评测流程见 1.2，自适应划分的分析实验见 1.3，5000 条 `12_0.8` 训练数据的构造、训练与评测见 1.4，ReProbe UHead 的 phase 级 Best-of-N 评测见 1.5，三组 phase 参数的 LiveCodeBench 评测见 1.6，构造训练数据代码的参数说明见第 2 节，历史实验流程见 README 备份。
 
 ## 1. 安装、运行与使用说明
 
@@ -758,6 +758,106 @@ internal_time_series/results/eval/best_of_n_prms/Qwen3-8B/{数据集名}/ReProbe
 ```text
 internal_time_series/results/eval/logs/reprobe_phase_uhead_bon/{数据集名}.log
 ```
+
+### 1.6 评测三组参数的LiveCodeBench结果
+
+本节在 LiveCodeBench v6 上分别评测 `8_0.8`、`12_0.8`、`12_1.2` 三组 original phase 划分参数。每组都使用 Qwen3-8B 生成的同一批 `N=8` rollout，生成长度和上下文长度上限均为 `40960`，并分别运行训练得到的置信度 Transformer 和六个 PRM baseline。下面所有命令都在 `internal_time_series` 仓库的上一级目录运行。开始前，确保 1.2 中使用的 Qwen3-8B、六个 PRM、Transformer checkpoint 和 LiveCodeBench v6 数据集已经准备好，且脚本中的模型路径与当前服务器一致。
+
+**（1）下载可复用的生成中间结果**
+
+下面只下载 Transformer 目录中的 `.bon_generation.jsonl`。该文件包含 LiveCodeBench 每个样本已经生成的 rollout，三组实验都会复用它，不重新执行完整生成。
+
+```bash
+modelscope download --dataset andistance/internal_time_series --local_dir internal_time_series --include "results/eval/best_of_n_prms/Qwen3-8B/livecodebench_v6/Qwen3-8B_deepscaler5000_transformer_prob_multi_dim_causal_hybrid_a0.8_p0.2_l8_h12_d384_dffn1536_5000_r0.25_1e-6_b1/.bon_generation.jsonl"
+```
+
+下载完成后的文件位置为：
+
+```text
+internal_time_series/results/eval/best_of_n_prms/Qwen3-8B/livecodebench_v6/Qwen3-8B_deepscaler5000_transformer_prob_multi_dim_causal_hybrid_a0.8_p0.2_l8_h12_d384_dffn1536_5000_r0.25_1e-6_b1/.bon_generation.jsonl
+```
+
+**（2）把生成中间结果复制到三组参数的各个 baseline 目录**
+
+每组参数都先运行 `copy_transformer_output_dir`，把刚下载的 `.bon_generation.jsonl` 复制到该组的 Transformer 目录；然后运行对应的 `copy_prm_output_dir`，再从 Transformer 目录分发到六个 PRM 目录。必须保持下面的先后顺序：
+
+```bash
+# 8 segments、entropy threshold 0.8
+python internal_time_series/scripts/copy_transformer_output_dir_8_0.8_40960_livecodebench.py
+python internal_time_series/scripts/copy_prm_output_dir_8_0.8_40960_livecodebench.py
+
+# 12 segments、entropy threshold 0.8
+python internal_time_series/scripts/copy_transformer_output_dir_12_0.8_40960_livecodebench.py
+python internal_time_series/scripts/copy_prm_output_dir_12_0.8_40960_livecodebench.py
+
+# 12 segments、entropy threshold 1.2
+python internal_time_series/scripts/copy_transformer_output_dir_12_1.2_40960_livecodebench.py
+python internal_time_series/scripts/copy_prm_output_dir_12_1.2_40960_livecodebench.py
+```
+
+这六个复制脚本只复制 `.bon_generation.jsonl`，不会复制旧的 token entropy、phase 划分、评分或最终指标；这些内容由本次评测按照各自参数重新计算。脚本会在复制前检查源文件和全部目标文件，若目标已经存在则报错并停止，避免覆盖已有实验结果。
+
+复制完成后，三组实验分别位于：
+
+```text
+internal_time_series/results/eval/best_of_n_prms/Qwen3-8B/livecodebench_v6_8_0.8_40960/
+internal_time_series/results/eval/best_of_n_prms/Qwen3-8B/livecodebench_v6_12_0.8_40960/
+internal_time_series/results/eval/best_of_n_prms/Qwen3-8B/livecodebench_v6_12_1.2_40960/
+```
+
+每个目录下均包含一个置信度 Transformer 目录和六个 PRM 目录。
+
+**（3）并行运行三组 LiveCodeBench 评测**
+
+运行前，先打开下面的评测脚本，并把脚本顶部涉及的所有绝对路径检查一遍，修改为当前服务器上的真实本地路径：
+
+```text
+internal_time_series/scripts/run_livecodebench_phase_grid_dp_tp.sh
+```
+
+需要检查的变量如下：
+
+| 变量 | 必须指向的本地内容 |
+| --- | --- |
+| `PROJECT_ROOT` | 当前 `internal_time_series` 仓库的绝对路径 |
+| `LCB_ROOT` | 当前仓库中的 `LiveCodeBench` 文件夹；默认由 `PROJECT_ROOT` 推导 |
+| `PYTHON_BIN` | 运行评测的 Python；如果没有提前激活正确环境，改为该环境中 Python 的绝对路径 |
+| `DATASET_PATH` | 本地 `livecodebench_v6.json` 的绝对路径 |
+| `GENERATOR_MODEL` | 本地 Qwen3-8B 生成模型目录的绝对路径 |
+| `VALUE_ROOT`、`VALUE_CHECKPOINT`、`VALUE_METRICS` | 置信度 Transformer 训练目录、`best_model.pt` 和 `metrics.json` 的绝对路径；默认由 `PROJECT_ROOT` 和 `VALUE_RUN` 推导 |
+| `RESULT_ROOT` | 三组 LiveCodeBench 评测结果的本地保存根目录 |
+| `QWEN_PRM_MODEL` | 本地 Qwen2.5-Math-PRM-7B 目录的绝对路径 |
+| `FOVER_PRM_MODEL` | 本地 Qwen-2.5-7B-FoVer-PRM-2026 目录的绝对路径 |
+| `VERSA_PRM_MODEL` | 本地 VersaPRM 目录的绝对路径 |
+| `RLHFLOW_DEEPSEEK_MODEL` | 本地 RLHFlow-PRM-Deepseek-8B 目录的绝对路径 |
+| `RLHFLOW_MISTRAL_MODEL` | 本地 RLHFlow-PRM-Mistral-8B 目录的绝对路径 |
+| `MATH_SHEPHERD_MODEL` | 本地 math-shepherd-mistral-7b-prm 目录的绝对路径 |
+
+如果仓库内目录结构与脚本默认结构一致，修改 `PROJECT_ROOT` 后，`LCB_ROOT`、`DATASET_PATH`、`VALUE_ROOT`、`VALUE_CHECKPOINT`、`VALUE_METRICS` 和 `RESULT_ROOT` 可以继续使用 `${PROJECT_ROOT}` 推导；仍需逐一确认生成模型与六个 PRM 的绝对路径。不要直接保留脚本中的 `/mnt/wangchenglong/...` 示例路径，除非当前服务器上的文件确实位于这些位置。所有路径确认存在后，再启动评测。
+
+确认服务器可以使用 GPU `0`～`17`，然后运行：
+
+```bash
+bash internal_time_series/scripts/run_livecodebench_phase_grid_dp_tp.sh
+```
+
+脚本一次处理一个 baseline，并为该 baseline 同时启动三组参数。每组使用六张 GPU，组内采用 DP=3、TP=2；三组共使用 18 张 GPU：
+
+| phase 参数 | GPU | 并行方式 |
+| --- | --- | --- |
+| `8_0.8` | `0,1;2,3;4,5` | DP=3、TP=2 |
+| `12_0.8` | `6,7;8,9;10,11` | DP=3、TP=2 |
+| `12_1.2` | `12,13;14,15;16,17` | DP=3、TP=2 |
+
+三个参数组合全部完成后，脚本再进入下一个 baseline。评测顺序为置信度 Transformer、Qwen2.5-Math-PRM、FoVer、VersaPRM、RLHFlow-DeepSeek、RLHFlow-Mistral、Math-Shepherd，共执行 21 个任务。所有任务均启用 `--bon_resume` 和 `--continue_existing_with_eval`，会复用上一步复制的 rollout，再重新计算 token entropy、phase 划分、评分和 LiveCodeBench 代码执行结果。
+
+每个任务的 BoN 中间结果和最终指标保存在对应参数与 baseline 目录中，其中包括 `metrics.csv`、`metrics.png` 和各个 `n` 的明细文件。独立运行日志保存在相同目录下的：
+
+```text
+run.log
+```
+
+若某个任务失败，脚本会继续等待同一批次的其他任务结束并输出失败项；修复后重新运行同一条 Bash 命令即可按 rollout 级断点继续。
 
 ---
 

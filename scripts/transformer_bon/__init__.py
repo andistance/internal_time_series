@@ -7,6 +7,7 @@ from .progress import DatasetProgress
 from .parallel import parse_gpu_groups
 from .prm import HFPRMScorer, PRMBestOfNConfig, PRMBestOfNService
 from .step_prm import StepPRMBestOfNConfig, StepPRMBestOfNService
+from .step_transformer import StepTransformerBestOfNConfig, StepTransformerBestOfNService
 from .prms import (
     DEFAULT_PRM_NAME,
     available_prm_names,
@@ -29,6 +30,8 @@ __all__ = [
     "PRMBestOfNService",
     "StepPRMBestOfNConfig",
     "StepPRMBestOfNService",
+    "StepTransformerBestOfNConfig",
+    "StepTransformerBestOfNService",
     "DEFAULT_PRM_NAME",
     "available_prm_names",
     "get_prm_backend",
