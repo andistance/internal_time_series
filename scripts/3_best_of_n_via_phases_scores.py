@@ -2090,7 +2090,16 @@ def run_budget_phase_stage(runtime, args, expected, generation_records,
 
     cache_dir = str(directory / ".phase_structure_cache")
     with DatasetProgress(len(keys), description="Phase partition from cached entropy", unit="rollout") as progress:
-        if gpu_groups:
+        if getattr(args, "transformer_step_scoring", False):
+            from scripts.transformer_bon.step_prm import build_step_prepared_record
+            from scripts.transformer_bon.errors import require_success
+            tokenizer = runtime.load_tokenizer_without_vllm(args)
+            for generation, entropy in tasks:
+                require_success(entropy)
+                persist(build_step_prepared_record(runtime, generation, tokenizer,
+                                                   entropy["token_entropies"], args))
+                progress.update(1)
+        elif gpu_groups:
             run_parallel_phases(args, tasks, gpu_groups, legacy_script_path=runtime.__file__,
                                 on_record=persist, on_complete=lambda: progress.update(1),
                                 cache_dir=cache_dir, collect_results=False, validated=True)

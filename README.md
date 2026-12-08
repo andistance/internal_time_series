@@ -140,7 +140,7 @@ bash internal_time_series/scripts/bash/run_original_12_0.4_40960_phase_eval.sh
 bash internal_time_series/scripts/bash/run_original_12_1.2_40960_phase_eval.sh
 bash internal_time_series/scripts/bash/run_original_16_0.8_40960_phase_eval.sh
 ```
-### 1.3 自适应划分的分析实验（新增1.3.3）
+### 1.3 自适应划分的分析实验（新增1.3.4）
 
 开始实验前，先从仓库上一级目录更新 GitHub 的 `main` 分支代码：
 
@@ -429,7 +429,7 @@ bash internal_time_series/scripts/bash/test_transformer_best_of_n_Qwen3-8B_deeps
 internal_time_series/results/eval/best_of_n_prms/Qwen3-8B/{数据集名}_0.12_500_16384/{对应checkpoint目录名}/metrics.json
 ```
 
-#### 1.3.3 分类任务标量头+纯BCE，0.12_500训练并测试（最新）
+#### 1.3.3 分类任务标量头+纯BCE，0.12_500训练并测试
 
 本节继续使用 Qwen3-8B、`0.12_500_16384` 配置的训练数据，将标量头二分类的训练目标改为纯 BCE，比较去掉成对排序损失后的效果。所有命令从 `internal_time_series` 仓库的上一级目录执行。
 
@@ -474,6 +474,149 @@ bash internal_time_series/scripts/bash/test_transformer_best_of_n_Qwen3-8B_deeps
 ```text
 internal_time_series/results/eval/best_of_n_prms/Qwen3-8B/{数据集名}_0.12_500_16384/transformer_prob_multi_dim_causal_bce_hard_label_scalar_head_l8_h12_d384_dffn1536_6000_r0.25_2e-6_b4/metrics.json
 ```
+
+#### 1.3.4 entropy数据上的标量头二分类：BCE＋ranking与纯BCE（最新）
+
+本节复用 1.3.2 已合并的 **未剪枝 entropy 数据**，使用标量头 sigmoid 做步骤正确率二分类，比较两组损失：`0.8 × BCE + 0.2 × ranking_loss` 与纯 BCE（`1.0 × BCE + 0.0 × ranking_loss`）。两组共用数据和训练入口，使用不同的训练与评测目录。名称中的 6000 条实际为 **6048 条**，对应第 1～5040、6049～7056 题；phase 配置仍为 `adaptive`、`high_entropy_ratio=0.12`、`target_phase_tokens=500`，训练数据原始生成长度为 `16384`。下面在 Linux 服务器上使用 1.1 的环境，从仓库上一级目录执行，不在本地启动训练或评测。
+
+**（1）准备已有 entropy 训练数据**
+
+首次运行按 1.1 下载仓库；已有仓库时，先从仓库上一级目录更新 GitHub 的代码：
+
+```bash
+git -C internal_time_series pull --ff-only origin main
+```
+
+本节训练入口、底层标量头训练模块、两份独立评测 Bash、缓存复制脚本及多信号评测依赖均随仓库提供。更新后，确认以下数据文件已在服务器上准备好：
+
+```text
+internal_time_series/data/train/deepscaler_adaptive_phases_multi_signal/Qwen3-8B/steps_labeled_1-5040_6049-7056_entropy.jsonl
+```
+
+该文件由 1.3.2 的 forward 和合并流程生成。本节直接复用，不需要重新采样回答、划分 phase 或进行 Monte Carlo 标注；如果文件尚未准备好，先完成 1.3.2 的数据提取与合并步骤。此次使用未剪枝版本，不使用文件名含 `pruned` 的数据。
+
+其中 `token_avg_confidence` 存的是每个步骤的平均预测熵。训练使用该熵值、局部标准差、局部斜率和归一化位置四维特征；熵值不会被裁剪到 `[0,1]`。原有 `step_prospective_correctness` 标签保留，用于训练时将零正确率映射为 `0`、非零正确率映射为 `1`，不是按 `0.5` 二值化。
+
+**（2）训练 entropy 标量二分类模型：混合损失组**
+
+本节新建独立训练入口：
+
+```text
+internal_time_series/scripts/1_train_transformer_entropy_binary_bce_ranking_scalar_head.py
+```
+
+它复用已有标量头二分类训练流程，读取入口文件自身的 `HYBRID_BCE_WEIGHT` 和 `HYBRID_PAIRWISE_WEIGHT`，并在本次运行中覆盖底层模块的同名值。混合损失组运行前，确认入口文件中仍为 `HYBRID_BCE_WEIGHT = 0.8`、`HYBRID_PAIRWISE_WEIGHT = 0.2`；目录名不会自动设置权重。不需要修改 1.3.3 使用的底层标量头脚本。BCE 作用于原始 logits；ranking loss 使用同一轨迹内硬标签不同的正负 phase 对，比较 sigmoid 后的正类概率，沿用原实现的温度 `0.20`。没有有效正负标签对时，排序项为零。
+
+运行下面的完整训练命令：
+
+```bash
+CUDA_VISIBLE_DEVICES=31 python internal_time_series/scripts/1_train_transformer_entropy_binary_bce_ranking_scalar_head.py --input_files internal_time_series/data/train/deepscaler_adaptive_phases_multi_signal/Qwen3-8B/steps_labeled_1-5040_6049-7056_entropy.jsonl --source_names Qwen3-8B --sampling_strategy proportional --selection_metric loss --loss_aggregation original --use_group_kfold --num_folds 5 --d_model 384 --nhead 12 --num_layers 8 --dim_feedforward 1536 --max_len 4096 --transformer_type causal --weight_decay 1e-3 --output_dir internal_time_series/results/train/phase_adaptive_predict/0.12_500_16384/Qwen3-8B/Qwen3-8B_6000_transformer_entropy_multi_dim_causal_bce0.8_ranking0.2_hard_label_scalar_head_l8_h12_d384_dffn1536_r0.25_2e-6_b4 --dropout 0.25 --lr 2e-6 --batch_size 4
+```
+
+命令使用 GPU `31`，启用 5 折 GroupKFold，按验证损失选择 checkpoint。模型配置为 8 层、12 个注意力头、`d_model=384`、`dim_feedforward=1536`，`max_len=4096` 表示步骤序列的位置编码长度，学习率为 `2e-6`、dropout 为 `0.25`、batch size 为 `4`。
+
+也可以运行保存了同一条命令的 Bash，选择一种方式执行即可：
+
+```bash
+bash internal_time_series/scripts/bash/train_transformer_Qwen3-8B_deepscaler6000_entropy_bce_ranking_scalar_head.sh
+```
+
+本节默认 GPU `31` 与 1.3.2 的训练 GPU `16`～`27` 不重叠，可在 GPU 可用时同时训练；与 1.3.3 的 GPU `31` 训练需依次执行或改用不同 GPU。训练输出为：
+
+```text
+internal_time_series/results/train/phase_adaptive_predict/0.12_500_16384/Qwen3-8B/Qwen3-8B_6000_transformer_entropy_multi_dim_causal_bce0.8_ranking0.2_hard_label_scalar_head_l8_h12_d384_dffn1536_r0.25_2e-6_b4/
+```
+
+完成后确认该目录中的 `best_model.pt` 和 `metrics.json` 已生成。训练指标文件会记录实际的 `0.8 / 0.2` 损失权重和 sigmoid 输出头，评测时读取同一组文件及归一化参数。
+
+**（3）手动修改入口常量，再训练纯 BCE 组**
+
+先等混合损失组训练全部完成，再打开下面这个 **entropy 专用入口文件**：
+
+```text
+internal_time_series/scripts/1_train_transformer_entropy_binary_bce_ranking_scalar_head.py
+```
+
+找到文件顶部、`TRAINING_MODULE` 定义之后的两个常量：
+
+```python
+HYBRID_BCE_WEIGHT = 0.8
+HYBRID_PAIRWISE_WEIGHT = 0.2
+```
+
+手动改成下面的数值并保存：
+
+```python
+HYBRID_BCE_WEIGHT = 1.0
+HYBRID_PAIRWISE_WEIGHT = 0.0
+```
+
+必须修改这个入口文件；仅修改被它导入的长文件名标量头脚本不会生效，因为入口会覆盖底层模块的权重。此次无需增加或改写训练逻辑。
+
+然后运行以下完整命令，输入数据和超参数保持相同，仅将 `--output_dir` 换成含 `bce1.0_ranking0.0` 的独立目录：
+
+```bash
+CUDA_VISIBLE_DEVICES=31 python internal_time_series/scripts/1_train_transformer_entropy_binary_bce_ranking_scalar_head.py --input_files internal_time_series/data/train/deepscaler_adaptive_phases_multi_signal/Qwen3-8B/steps_labeled_1-5040_6049-7056_entropy.jsonl --source_names Qwen3-8B --sampling_strategy proportional --selection_metric loss --loss_aggregation original --use_group_kfold --num_folds 5 --d_model 384 --nhead 12 --num_layers 8 --dim_feedforward 1536 --max_len 4096 --transformer_type causal --weight_decay 1e-3 --output_dir internal_time_series/results/train/phase_adaptive_predict/0.12_500_16384/Qwen3-8B/Qwen3-8B_6000_transformer_entropy_multi_dim_causal_bce1.0_ranking0.0_hard_label_scalar_head_l8_h12_d384_dffn1536_r0.25_2e-6_b4 --dropout 0.25 --lr 2e-6 --batch_size 4
+```
+
+这条命令同样使用 GPU `31`，应与混合损失组依次训练；若希望同时训练，需准备各自独立的入口文件和 GPU。本节给出的流程为依次训练。
+
+纯 BCE 组请直接使用上面的命令。原来的训练 Bash 仍指向 `bce0.8_ranking0.2` 输出目录，修改常量后不要用它启动纯 BCE 组，以免混淆两组训练结果。纯 BCE 组完成后，将 entropy 入口中的常量手动恢复为 `0.8 / 0.2` 并保存，避免后续混合损失实验误用本次设置；进程退出后的模块变量恢复不会改写这个入口文件。
+
+两组各自的训练目录中均应有 `best_model.pt` 和 `metrics.json`。检查指标中记录的实际损失权重，混合组应为 `0.8 / 0.2`，纯 BCE 组应为 `1.0 / 0.0`。
+
+**（4）复制两组评测可复用的缓存**
+
+确认 11 个 `{数据集名}_0.12_500_16384` 目录下已有以下旧实验源文件夹中的生成缓存和 token 熵缓存：
+
+```text
+Qwen3-8B_deepscaler5000_transformer_prob_multi_dim_causal_hybrid_a0.8_p0.2_l8_h12_d384_dffn1536_5000_r0.25_1e-6_b1
+```
+
+然后执行本节独立的复制脚本：
+
+```bash
+python internal_time_series/scripts/copy_prm_output_dir_entropy_bce_ranking_scalar_head.py
+```
+
+默认将同一批生成缓存和 token 熵缓存复制到混合损失、纯 BCE 两组各自的目录，共 11 个数据集、22 个目标目录、44 个文件；两组目录名分别含 `bce0.8_ranking0.2` 和 `bce1.0_ranking0.0`。脚本自动识别三种缓存布局。它不会复制旧 prepared 文件、模型评分或最终指标。复制前先检查全部源文件和目标文件，缺少源文件或目标缓存已存在时会停止；成功复制后，直接评测或恢复评测即可，不必再次复制。
+
+如果此前已经给混合损失组复制过缓存，只为新增加的纯 BCE 组复制即可，避免默认模式因混合组目标已存在而停止：
+
+```bash
+python internal_time_series/scripts/copy_prm_output_dir_entropy_bce_ranking_scalar_head.py --target pure_bce
+```
+
+也可用 `--target hybrid` 仅复制混合损失组；单组各复制 22 个文件。默认 `--target all` 适合两组目标缓存均尚不存在的情况，任何模式都不会覆盖已有目标文件。
+
+**（5）依次进行两组 Best-of-N 评测**
+
+先确认 `/mnt/wangchenglong/models/Qwen3-8B` 指向实际模型目录，且训练 checkpoint、训练 `metrics.json` 和上述缓存均已准备好。等占用 GPU `16`～`31` 的训练及其他评测结束，再运行：
+
+```bash
+bash internal_time_series/scripts/bash/test_transformer_best_of_n_Qwen3-8B_deepscaler6000_entropy_bce_ranking_scalar_head_on_Qwen3-8B.sh
+```
+
+以上命令评测混合损失组。纯 BCE 组已有单独的评测 Bash，也已随仓库提供；无需在服务器手动复制或修改评测脚本。两份 Bash 分别指向各自的 checkpoint、训练 metrics 和评测 output_dir，目录标识分别为 `bce0.8_ranking0.2` 和 `bce1.0_ranking0.0`。
+
+等混合损失组评测成功结束，再运行纯 BCE 评测副本：
+
+```bash
+bash internal_time_series/scripts/bash/test_transformer_best_of_n_Qwen3-8B_deepscaler6000_entropy_bce_scalar_head_on_Qwen3-8B.sh
+```
+
+两组都必须使用 entropy 多信号评测入口。11 个任务均显式设置 `--transformer_signal entropy` 或 `--bon_transformer_signal entropy`，并将 token 剪枝比例设为 `0`，保持训练与评测的输入信号一致。原来默认使用 token 概率的评测脚本不能直接替代本节脚本。
+
+每份 Bash 内部并发运行 11 个数据集，使用 GPU `16`～`31`，前五个任务为 DP=2，其余六个任务为 DP=1，TP 均为 1。与 1.3.2、1.3.3 及其他使用相同 GPU 的评测必须逐份执行，等前一份成功退出后再运行下一份。生成长度和上下文长度均为 `16384`，使用 `adaptive + 0.12/500` 划分，比较 `N=1、2、4、8`。
+
+脚本已启用 `--resume` / `--bon_resume`，复用候选回答缓存，并进行本次评测所需的 entropy 特征提取和分类模型打分。两组结果分别写入以下独立目录：
+
+```text
+internal_time_series/results/eval/best_of_n_prms/Qwen3-8B/{数据集名}_0.12_500_16384/Qwen3-8B_6000_transformer_entropy_multi_dim_causal_bce0.8_ranking0.2_hard_label_scalar_head_l8_h12_d384_dffn1536_r0.25_2e-6_b4/
+internal_time_series/results/eval/best_of_n_prms/Qwen3-8B/{数据集名}_0.12_500_16384/Qwen3-8B_6000_transformer_entropy_multi_dim_causal_bce1.0_ranking0.0_hard_label_scalar_head_l8_h12_d384_dffn1536_r0.25_2e-6_b4/
+```
+
+AIME、MATH 的指标文件为 `metrics_entropy.csv`，逐题明细为 `details_{N}_entropy.csv`；其他数据集查看各自入口在结果目录生成的指标文件。各任务日志位于 `internal_time_series/results/eval/logs/{Bash文件名去掉.sh}/{时间戳与进程号}/{数据集名}.log`。失败后先检查日志，修复后重新运行同一 Bash，复用缓存继续评测。
 
 ### 1.4 构造5000条12_0.8训练数据、训练并评测
 
