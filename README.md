@@ -1,6 +1,6 @@
 # 推理轨迹数据构造
 
-当前实验包括六个 PRM 在 `40960` 长度下的 Best-of-N 评测，以及自适应划分下不同训练方式的分析。PRM 评测流程见 1.2，自适应划分的分析实验见 1.3，5000 条 `12_0.8` 训练数据的构造、训练与评测见 1.4，ReProbe UHead 的 phase 级 Best-of-N 评测见 1.5，三组 phase 参数的 LiveCodeBench 评测见 1.6，构造训练数据代码的参数说明见第 2 节，历史实验流程见 README 备份。
+当前实验包括六个 PRM 在 `40960` 长度下的 Best-of-N 评测，以及自适应划分下不同训练方式的分析。PRM 评测流程见 1.2，自适应划分的分析实验见 1.3，5000 条 `12_0.8` 训练数据的构造、训练与评测见 1.4，ReProbe UHead 的 phase 级 Best-of-N 评测见 1.5，三组 phase 参数的 LiveCodeBench 评测见 1.6，DeltaBench 的 PRM、原始 Transformer 和多信号模型评测见 2.1，构造训练数据代码的参数说明见第 3 节，历史实验流程见 README 备份。
 
 ## 1. 安装、运行与使用说明
 
@@ -661,7 +661,7 @@ bash -e internal_time_series/scripts/bash/build_data_4033-5040_samples_12_0.8_Qw
 
 五批结果保存在 `internal_time_series/data/train/deepscaler_phases_12_0.8_8192/Qwen3-8B/` 下，依次对应 `shard0_total40`、`shard1_total40`、`shard2_total40`、`shard3_total40` 和 `shard4_total40`。每个目录中会生成 `summary.jsonl`、`steps.jsonl`、`steps_labeled.jsonl` 和 `steps_monte_carlo_details.jsonl`。
 
-标注进度可以查看 `internal_time_series/log/deepscaler_phases_12_0.8_8192/mc_parallel_work_Qwen3-8B_shardX_total40/` 中的 `worker_shard*.log`，其中 `X` 对应本批的 0～4。中断后的续跑方法见 2.1。
+标注进度可以查看 `internal_time_series/log/deepscaler_phases_12_0.8_8192/mc_parallel_work_Qwen3-8B_shardX_total40/` 中的 `worker_shard*.log`，其中 `X` 对应本批的 0～4。中断后的续跑方法见 3.1。
 
 **（2）合并标注好的训练数据**
 
@@ -1424,17 +1424,178 @@ internal_time_series/results/eval/logs/reprobe_phase_uhead_bon_12_0.8/{时间戳
 
 ---
 
+## 2 Benchmark评测
+
+### 2.1 DeltaBench上的首次错误section检测
+
+本节在 DeltaBench 已有的问题和长 CoT 上，分别评测 1.2.1 的六个 PRM、1.4 的原始 Transformer，以及 1.7 的 logit、gprob、entropy 三个未剪枝模型。使用原始 section 作为打分单元，不重新生成回答，也不重新划分 phase。四个子集 `math`、`code`、`Physics&Chemistry&Biology`、`general` 均取全部样本，共 1236 条；所有模型统一使用首次失败阈值 `0.3`。
+
+下面在 Linux GPU 服务器上使用 1.1 的 Python 环境操作，命令均从 `internal_time_series` 仓库上一级目录执行。先同步完整仓库：
+
+```bash
+git -C internal_time_series pull --ff-only origin main
+```
+
+仓库包含完整 `DeltaBench/` 数据、图片、原始及新增评测入口和测试。新增入口还依赖 `Mr-Ben/script/discriminative.py`、`scripts/transformer_bon/`、`scripts/transformer_bon_multi_signal/`、两份原有 Transformer 评分运行时，以及 `build_data/7_forward_multi_signal_time_series_based_on_existing_phases_vllm_qwen.py` 等共享代码。请完整更新仓库，不要只下载三份 Bash。模型权重及训练的 checkpoint/metrics 仍需按 1.2.1、1.4 和 1.7 在服务器准备。
+
+三个启动脚本均支持 `--dry-run`：只打印将执行的命令，不加载模型，也不启动评测。正式运行时去掉该参数。模型按顺序运行，一项失败即停止；各脚本使用的 GPU 有重叠，应等上一份成功结束后再启动下一份。
+
+#### 2.1.1 评测1.2.1的六个PRM
+
+**（1）准备模型及本地路径**
+
+先按 1.2.1 下载六个 PRM 和 VersaPRM 的基座，确保默认模型根目录 `/mnt/wangchenglong/models` 指向实际的本地权重目录：
+
+| 模型目录 | DeltaBench的PRM后端 |
+| --- | --- |
+| `Qwen2.5-Math-PRM-7B` | `qwen2.5-math-prm-7b` |
+| `Qwen-2.5-7B-FoVer-PRM-2026` | `fover` |
+| `VersaPRM` | `versa` |
+| `RLHFlow-PRM-Deepseek-8B` | `rlhflow-deepseek` |
+| `RLHFlow-PRM-Mistral-8B` | `rlhflow-mistral` |
+| `math-shepherd-mistral-7b-prm` | `math-shepherd` |
+
+VersaPRM 的 `adapter_config.json` 中，`base_model_name_or_path` 应指向本地 `Llama-PRM800K`，默认位置为 `/mnt/wangchenglong/models/Llama-PRM800K`。启动脚本不会自动改动权重或 adapter 配置。修改模型根目录时，可在命令前设置 `MODELS_ROOT=/实际模型根目录`。
+
+**（2）检查参数并预览命令**
+
+```bash
+bash internal_time_series/scripts/bash/eval_deltabench_prms.sh --dry-run
+```
+
+| 参数 | 本次配置 |
+| --- | --- |
+| `--eval_backend` | `prm`，本地判别式 PRM。 |
+| `--dataset` | `Deltabench_v1`，读取 `DeltaBench/data/Deltabench_v1.jsonl`。 |
+| `--call_modelname` | 各自的模型目录名，作为结果文件名。 |
+| `--prm_name`、`--eval_model_name` | 上表后端及模型根目录下对应权重。 |
+| `--samples_per_subset`、`--sample_seed` | `0`、`42`；0 表示所有子集全量评测，seed 不影响全量选择。 |
+| `--step_threshold` | `0.3`；按 section 顺序取第一个分数小于等于该值的位置。 |
+| `--scoring_device` | `"0,1;2,3;4,5"`，三个副本、每副本两卡分片加载，沿用 PRM 的 DP+TP 分组约定。编号相对父进程的可见 GPU 列表。 |
+| `--dtype`、`--max_scoring_length` | `float16`、`500000`；长度参数是打分输入检查上限，不扩展模型实际上下文能力。 |
+| `--trust_remote_code` | 开启；各 PRM 使用自己的输入构造和正向 token 默认定义。 |
+| `--overwrite` | 不开启，复用配置匹配的已有结果。 |
+
+按服务器实际可用 GPU 修改 Bash 中的 `SCORING_DEVICE`，并核对当前环境的 `CUDA_VISIBLE_DEVICES`。本脚本不需要 Transformer checkpoint，也不会调用生成或解释模型。
+
+**（3）依次评测六个模型**
+
+```bash
+bash internal_time_series/scripts/bash/eval_deltabench_prms.sh
+```
+
+六个模型均评测相同的完整数据集。每个模型保存：
+
+```text
+internal_time_series/DeltaBench/evaluation/Deltabench_v1_{模型目录名}.jsonl
+internal_time_series/DeltaBench/evaluation/Deltabench_v1_{模型目录名}.csv
+```
+
+#### 2.1.2 评测1.4的原始Transformer模型
+
+**（1）确认checkpoint、归一化元数据和信号模型**
+
+本节只测试 1.4 的原始配置，不测试其余六组超参数变体。模型目录为：
+
+```text
+internal_time_series/results/train/phase_predict/12_0.8_8192/Qwen3-8B/Qwen3-8B_5000_12_0.8_8192_transformer_prob_multi_dim_causal_hybrid_a0.8_p0.2_l8_h12_d384_dffn1536_r0.25_1e-6_b1/
+```
+
+目录中需同时存在对应的 `best_model.pt` 和 `metrics.json`。使用目录下最终选出的 checkpoint 评测一次，不分别运行五个 fold。信号模型默认为 `/mnt/wangchenglong/models/Qwen3-8B`，通过 teacher forcing 对 DeltaBench 现有 section 文本计算概率置信度，再复用原有特征、归一化和小 Transformer 前向。
+
+**（2）检查GPU及公共参数**
+
+```bash
+bash internal_time_series/scripts/bash/eval_deltabench_transformers_1_4.sh --dry-run
+```
+
+| 参数 | 本次配置 |
+| --- | --- |
+| `--eval_backend` | `transformer`，原单信号处理方式。 |
+| `--checkpoint_path`、`--training_metrics_json` | 上述模型目录中的 `best_model.pt`、`metrics.json`。 |
+| `--confidence_model_path` | `/mnt/wangchenglong/models/Qwen3-8B`。 |
+| `--transformer_type`、`--enable_thinking` | `causal`、`true`。 |
+| `CUDA_VISIBLE_DEVICES` | 默认 `0,1,2,3`，可通过 `EVAL_GPUS` 更换物理 GPU 列表。 |
+| `--scoring_device` | `cuda:0`，大信号模型在第一张可见卡；当前 Transformer 后端不支持 `"0,1"` 形式的打分模型分组。 |
+| `--value_device` | `"2,3"`，小 Transformer 使用第三、第四张可见卡，DP=1、TP=2；第二张可见卡暂不使用。 |
+| `--dtype`、`--max_scoring_length` | `bfloat16`、`40960`。 |
+| `--confidence_chunk_size` | `256`，原单信号 teacher-forcing 分块大小。 |
+| `--legacy_script_path` | 仓库内 `scripts/3_best_of_n_via_phases_scores_qwen.py`。 |
+| `--dataset`、`--samples_per_subset`、`--sample_seed`、`--step_threshold` | `Deltabench_v1`、`0`、`42`、`0.3`。 |
+| `--call_modelname` | 上述完整模型目录名，保持各实验结果独立。 |
+| `--trust_remote_code`、`--overwrite`、`--fold_index` | 开启自定义代码；不覆盖已有兼容打分；fold 保持原加载器推断。 |
+
+需要改路径时，使用 `CONFIDENCE_MODEL_PATH` 设置本地 Qwen3-8B，`TRAIN_ROOT` 设置训练模型目录的上一级，即 `.../12_0.8_8192/Qwen3-8B`。GPU 编号相对脚本导出的可见列表，`EVAL_GPUS` 至少提供四张可见卡，默认顺序下使用物理 GPU 0、2、3。
+
+**（3）运行原始模型评测**
+
+```bash
+bash internal_time_series/scripts/bash/eval_deltabench_transformers_1_4.sh
+```
+
+输出仍为 `DeltaBench/evaluation/Deltabench_v1_{完整模型目录名}.jsonl` 及对应 CSV。不是 Best-of-N 实验，不传 `N`、生成 token 数或 phase 划分参数。
+
+#### 2.1.3 评测1.7的logit、gprob和entropy模型
+
+**（1）准备三个未剪枝模型**
+
+本节仅测试 1.7.3 的 `logit`、`gprob`、`entropy` 三个未剪枝回归模型，不包含 5%、10%、20% 剪枝版本或 1.7.2 的四组训练方式实验。三组训练目录共同位于 `results/train/phase_predict/12_0.8_8192/Qwen3-8B/`，目录名为：
+
+```text
+Qwen3-8B_5000_12_0.8_8192_transformer_logit_hybrid_a0.8_p0.2_l8_h12_d384_dffn1536_r0.25_1e-6_b1
+Qwen3-8B_5000_12_0.8_8192_transformer_gprob_hybrid_a0.8_p0.2_l8_h12_d384_dffn1536_r0.25_1e-6_b1
+Qwen3-8B_5000_12_0.8_8192_transformer_entropy_hybrid_a0.8_p0.2_l8_h12_d384_dffn1536_r0.25_1e-6_b1
+```
+
+每个目录都需有其自己的 `best_model.pt` 和 `metrics.json`，不能将三个模型指向同一套 checkpoint/归一化参数。信号模型仍为本地 Qwen3-8B。
+
+**（2）预览并核对多信号参数**
+
+```bash
+bash internal_time_series/scripts/bash/eval_deltabench_multi_signal_1_7.sh --dry-run
+```
+
+| 模型 | `--transformer_signal` | `--transformer_useless_token_percent` |
+| --- | --- | ---: |
+| logit | `logit` | 0 |
+| gprob | `prob`，与 `gprob` 别名等价 | 0 |
+| entropy | `entropy` | 0 |
+
+| 参数 | 本次配置 |
+| --- | --- |
+| 入口及后端 | `evaluation_multi_signal.py --eval_backend transformer_multi_signal`。 |
+| `--checkpoint_path`、`--training_metrics_json`、`--call_modelname` | 分别使用上面三个模型各自的权重、元数据和完整目录名。 |
+| `--forward_temperature`、`--forward_top_p`、`--forward_top_k` | `1.0`、`1.0`、`0`，与 1.7 已有信号提取配置一致，计算完整词表熵。 |
+| `--legacy_script_path` | 仓库内 `scripts/3_best_of_n_via_phases_scores_qwen_vllm_multi_signal.py`。 |
+| 公共参数 | 与 2.1.2 相同：Qwen3-8B、`causal`、thinking true、`bfloat16`、输入上限 `40960`、全部子集全部样本、阈值 `0.3`。 |
+| GPU | 默认可见 `0,1,2,3`；`--scoring_device cuda:0 --value_device "2,3"`；模型依次运行。 |
+| 分块与缓存 | 使用多信号参考实现的分块，不传单信号的 `--confidence_chunk_size`；不传 `--overwrite`，fold 保持默认推断，开启 `--trust_remote_code`。 |
+
+logit 使用归一化后的选中 token log probability 的算术平均，gprob 使用 token 概率的几何平均，entropy 使用 token 熵的算术平均。每次运行一种信号及匹配的 checkpoint，然后比较小 Transformer 输出的质量分数是否首次小于等于 `0.3`；不直接将原始 entropy/logit 与阈值比较。全部原始 section 都参与打分，不按熵重划分，也不裁掉原文 `</think>` 后面的 section。
+
+**（3）依次运行三个模型**
+
+```bash
+bash internal_time_series/scripts/bash/eval_deltabench_multi_signal_1_7.sh
+```
+
+三个模型分别保存到 `DeltaBench/evaluation/Deltabench_v1_{各自完整模型目录名}.jsonl` 和对应 CSV。
+
+**结果与恢复说明：** 三组实验都沿用 DeltaBench 原来的 JSONL 字段、CSV 列和 macro/micro Precision、Recall、F1。判别式模型只提供首次失败 section，原标签仍为 `reason_unuseful_section_numbers` 与 `reason_error_section_numbers` 的并集；原解析器按最后一个目标 section 过滤预测的行为也保留。主指标仍衡量错误 section 集合的匹配，不是单独的首错准确率。原始 `critic` 模式仍可使用，不改变其评测实现。
+
+相同配置中断后重跑原 Bash，可复用成功缓存；更换 checkpoint、阈值、信号、剪枝或其他打分配置时，旧缓存可能触发不兼容错误。保留旧结果时修改 `--call_modelname`；明确重算时将对应 Bash 的 `OVERWRITE` 改为 true。全量重跑会在原输出文件保存本次数据，不会改成其他输出目录。脚本运行时先检查全部所需模型/元数据文件；语法检查和 `--dry-run` 不验证服务器上的权重内容，也不代表已经完成真实 GPU 推理。
+
 > **实验运行顺序到此结束。以下内容用于按需理解、修改或恢复命令，不是需要接着执行的任务。**
 
 ---
 
-## 2 构造训练数据代码的参数说明
+## 3 构造训练数据代码的参数说明
 
-### 2.1 命令修改与断点续跑
+### 3.1 命令修改与断点续跑
 
 #### Bash的三条命令各做什么
 
-一个Bash包含三条命令：先生成回答，判断每个回答的正确性，再对推理前缀做 Monte Carlo 标注。恢复前先分清自己停在哪一条命令；修改实验时，也只改对应的那条命令。普通 Bash 的三步如下，拆分与合并在 2.3 介绍。
+一个Bash包含三条命令：先生成回答，判断每个回答的正确性，再对推理前缀做 Monte Carlo 标注。恢复前先分清自己停在哪一条命令；修改实验时，也只改对应的那条命令。普通 Bash 的三步如下，拆分与合并在 3.3 介绍。
 
 | 顺序 | Python 文件 | 作用和产物 |
 | --- | --- | --- |
@@ -1453,7 +1614,7 @@ step 置信度 `token_avg_confidence` 是该 step 内实际生成 token 概率 `
 | 参数 | 当前值 | 含义及怎么改 |
 | --- | --- | --- |
 | `--input_json` | `.../deepscaler_random_shuffled.json` | JSON 数组题库，每题包含 `problem`、`answer`。换路径或文件时保持顺序与版本一致，否则同一 shard 会变成不同题目。 |
-| `--model_path` | 本机模型绝对路径 | 生成模型和 tokenizer 来源，标注阶段也须改为同一模型；跨系列切换见 2.2。 |
+| `--model_path` | 本机模型绝对路径 | 生成模型和 tokenizer 来源，标注阶段也须改为同一模型；跨系列切换见 3.2。 |
 | `--summary_jsonl` | 本批 `summary.jsonl` | 完整回答、长度、step 置信度序列和 phase 范围的输出路径。 |
 | `--step_jsonl` | 本批 `steps.jsonl` | 全部 steps、置信度、token 起点和 phase 标记的输出路径；后续使用 `--steps_path` 读取，注意单复数。 |
 | `--max_tokens` | `16384` | 原始回答最多新增 token 数，不强制生成到上限。 |
@@ -1582,7 +1743,7 @@ size = q + (1 if i < r else 0)
 
 恢复哪一步，就单独执行哪条 Python 命令。现有 Bash 不接收额外 CLI 参数，`bash 文件.sh --resume` 或 `bash 文件.sh --K 4` 不会修改内部命令。不加恢复选项就重跑整个 Bash，可能重新生成并追加重复记录。
 
-### 2.2 更换模型系列
+### 3.2 更换模型系列
 
 当你想让另一个系列的模型生成轨迹并为自己的轨迹标注时，需要同时切换生成和标注两条命令的模型及提示词模板。在这个项目中，生成阶段和 Monte Carlo标注阶段支持两种prompt模板，并且每个阶段各配套了两种不同的python文件： **Qwen系列的用带_qwen后缀的python文件，用Qwen的提示词模板，DeepSeek系列的用不带后缀的通用python文件，用通用的提示词模板**。下面列出两条路线的对应文件，再说明需要一起修改哪些地方。
 
@@ -1600,7 +1761,7 @@ DeepSeek 名称中虽然带 Qwen，本项目仍使用不带 `_qwen` 的通用脚
 
 题目分片独立于模型：DeepSeek 这批用 `--num_input_parts 40 --input_part_id 5` 是实验计划的选择，换模型不会自动选中这批题目。
 
-### 2.3 sharded：人工把标注分给多台服务器
+### 3.3 sharded：人工把标注分给多台服务器
 
 如果一批数据由一台服务器标注太慢，可以先把已经生成的题目分成 5 个文件，让五台服务器同时各标一份，最后收集结果再合并。这是在分配不同题目的标注工作，不是在用 TP 把一份模型拆到多台机器。你需要人工启动服务器，并为每台准备它负责的那条命令。
 
