@@ -1,6 +1,6 @@
 # 推理轨迹数据构造
 
-当前实验包括六个 PRM 在 `40960` 长度下的 Best-of-N 评测，以及自适应划分下不同训练方式的分析。PRM 评测流程见 1.2，自适应划分的分析实验见 1.3，5000 条 `12_0.8` 训练数据的构造、训练与评测见 1.4，ReProbe UHead 的 phase 级 Best-of-N 评测见 1.5，三组 phase 参数的 LiveCodeBench 评测见 1.6，DeltaBench 的 PRM、原始 Transformer 和多信号模型评测见 2.1，构造训练数据代码的参数说明见第 3 节，历史实验流程见 README 备份。
+当前实验包括六个 PRM 在 `40960` 长度下的 Best-of-N 评测，以及自适应划分下不同训练方式的分析。PRM 评测流程见 1.2，自适应划分的分析实验见 1.3，5000 条 `12_0.8` 训练数据的构造、训练与评测见 1.4，ReProbe UHead 的 phase 级 Best-of-N 评测见 1.5，三组 phase 参数的 LiveCodeBench 评测见 1.6，DeltaBench 的 PRM、原始 Transformer 和多信号模型评测见 2.1，token 级与 step 级状态建模的消融实验见 3.1，构造训练数据代码的参数说明见第 4 节，历史实验流程见 README 备份。
 
 ## 1. 安装、运行与使用说明
 
@@ -479,6 +479,38 @@ internal_time_series/results/eval/best_of_n_prms/Qwen3-8B/{数据集名}_0.12_50
 
 本节复用 1.3.2 已合并的 **未剪枝 entropy 数据**，使用标量头 sigmoid 做步骤正确率二分类，比较两组损失：`0.8 × BCE + 0.2 × ranking_loss` 与纯 BCE（`1.0 × BCE + 0.0 × ranking_loss`）。两组共用数据和训练入口，使用不同的训练与评测目录。名称中的 6000 条实际为 **6048 条**，对应第 1～5040、6049～7056 题；phase 配置仍为 `adaptive`、`high_entropy_ratio=0.12`、`target_phase_tokens=500`，训练数据原始生成长度为 `16384`。下面在 Linux 服务器上使用 1.1 的环境，从仓库上一级目录执行，不在本地启动训练或评测。
 
+**1.3.4、1.7、1.8、2.1 的 GPU 统筹（物理编号 0～31）**
+
+以下按各脚本的并发峰值计算，不把五折交叉验证、依次评测的多个 checkpoint 或六个 PRM 重复累加。同一节内仍按原流程依次运行；复制、合并、只读检查及 `--dry-run` 不占 GPU。这里是启动配置，不是服务器实时进程记录；修改脚本不会迁移已经运行的进程。
+
+| 实验及阶段 | 调整后的物理 GPU | 同时用卡数 |
+| --- | --- | ---: |
+| 1.3.4 混合损失训练 / 纯 BCE 训练，依次执行 | `31` | 1 |
+| 1.3.4 任一 checkpoint 的 Best-of-N 评测，依次执行 | `0～15`，由原 `16～31` 平移 | 16 |
+| 1.7 全部 16 组训练同时运行 | `0～15`，各组编号见 1.7 | 16 |
+| 1.7 任一 checkpoint 的 Best-of-N 评测，16 份 Bash 依次执行 | `0～15` | 16 |
+| 1.7 轨迹 forward，五个 shard 依次执行 | `0～3`，与本节训练、评测错峰 | 4 |
+| 1.8 七个数据集 ReProbe 并行评测 | `16～22`，由原 `0～6` 平移 | 7 |
+| 2.1.1 六个 PRM 依次评测 | `23～28`，三组双卡副本为 `23,24` / `25,26` / `27,28` | 6 |
+| 2.1.2 / 2.1.3 Transformer 依次评测 | 可见 `23,24,25,26`；实际使用 `23,25,26`，`24` 不参与计算 | 3（保留 4 张可见） |
+
+2.1 的三份 Bash 互相依次执行，因此该节峰值为 6 张，而不是 6＋3＋3。1.7 训练的 16 张是全部训练命令同时启动的上限，实际只启动其中几组时按对应组数计算。1.3.4 两种损失共用训练入口，按下文依次修改常量并训练，不按两个训练任务累加。
+
+下面列出两节处于训练或评测时，另加 1.8 的 7 张与 2.1 用卡的全部组合：
+
+| 1.3.4 状态 | 1.7 状态 | 2.1.1 PRM 阶段的总需求 | 2.1.2 / 2.1.3 阶段的实际总需求 | 32 卡安排 |
+| --- | --- | ---: | ---: | --- |
+| 训练（1 张） | 训练（最多 16 张） | 30 | 27（含保留可见卡共 28） | 可同时运行，无编号重叠。 |
+| 训练（1 张） | 评测（16 张） | 30 | 27（含保留可见卡共 28） | 可同时运行，无编号重叠。 |
+| 评测（16 张） | 训练（最多 16 张） | 45，超出 13 | 42，超出 10 | 无法全部并行；1.3.4 与 1.7 使用两个运行时段。 |
+| 评测（16 张） | 评测（16 张） | 45，超出 13 | 42，超出 10 | 无法全部并行；1.3.4 与 1.7 使用两个运行时段。 |
+
+**运行时段 A：** 1.7 训练或评测使用 `0～15`，1.8 使用 `16～22`，2.1 使用 `23～28`；1.3.4 可在 `31` 上训练。按 PRM 峰值，合计使用 `0～28、31` 共 30 张，`29、30` 空闲。1.7 的 forward 可在其训练或评测之前使用 `0～3`，此时其他三节仍可按上述配置运行，峰值为 18 张。
+
+**运行时段 B：** 等 1.7 的 GPU 步骤全部退出，再在 `0～15` 上依次运行 1.3.4 的两份评测；1.8 与 2.1 继续使用各自的卡。按 PRM 峰值，合计使用 `0～28` 共 29 张，`29～31` 空闲。随后释放 `0～15`，再继续 1.7 的 GPU 步骤。CPU 合并、复制不受这个错峰限制。这里保留每个评测原有的用卡数量，不把 16 卡评测缩成小规模任务。
+
+两种时段均将 `23～28` 留给 2.1 整节；Transformer 阶段虽然只计算于 `23、25、26`，也不要临时把这些保留卡分给其他节，以免切回 PRM 时冲突。2.1.3 需等对应的 1.7 模型训练完成才可运行。以上安排仅覆盖这四节，其他实验启动前仍须检查服务器实际空闲卡。1.3.4 与 1.7 的评测在两个时段共用 `0～15`，仅修改编号无法让总需求超过 32 张的组合同时运行。
+
 **（1）准备已有 entropy 训练数据**
 
 首次运行按 1.1 下载仓库；已有仓库时，先从仓库上一级目录更新 GitHub 的代码：
@@ -591,7 +623,7 @@ python internal_time_series/scripts/copy_prm_output_dir_entropy_bce_ranking_scal
 
 **（5）依次进行两组 Best-of-N 评测**
 
-先确认 `/mnt/wangchenglong/models/Qwen3-8B` 指向实际模型目录，且训练 checkpoint、训练 `metrics.json` 和上述缓存均已准备好。等占用 GPU `16`～`31` 的训练及其他评测结束，再运行：
+先确认 `/mnt/wangchenglong/models/Qwen3-8B` 指向实际模型目录，且训练 checkpoint、训练 `metrics.json` 和上述缓存均已准备好。等 1.7 的 GPU 步骤及其他占用 GPU `0`～`15` 的任务结束，再运行：
 
 ```bash
 bash internal_time_series/scripts/bash/test_transformer_best_of_n_Qwen3-8B_deepscaler6000_entropy_bce_ranking_scalar_head_on_Qwen3-8B.sh
@@ -607,7 +639,7 @@ bash internal_time_series/scripts/bash/test_transformer_best_of_n_Qwen3-8B_deeps
 
 两组都必须使用 entropy 多信号评测入口。11 个任务均显式设置 `--transformer_signal entropy` 或 `--bon_transformer_signal entropy`，并将 token 剪枝比例设为 `0`，保持训练与评测的输入信号一致。原来默认使用 token 概率的评测脚本不能直接替代本节脚本。
 
-每份 Bash 内部并发运行 11 个数据集，使用 GPU `16`～`31`，前五个任务为 DP=2，其余六个任务为 DP=1，TP 均为 1。与 1.3.2、1.3.3 及其他使用相同 GPU 的评测必须逐份执行，等前一份成功退出后再运行下一份。生成长度和上下文长度均为 `16384`，使用 `adaptive + 0.12/500` 划分，比较 `N=1、2、4、8`。
+每份 Bash 内部并发运行 11 个数据集，使用 GPU `0`～`15`，前五个任务为 DP=2，其余六个任务为 DP=1，TP 均为 1。与 1.3.2、1.3.3 及其他使用相同 GPU 的评测必须逐份执行，等前一份成功退出后再运行下一份。生成长度和上下文长度均为 `16384`，使用 `adaptive + 0.12/500` 划分，比较 `N=1、2、4、8`。
 
 脚本已启用 `--resume` / `--bon_resume`，复用候选回答缓存，并进行本次评测所需的 entropy 特征提取和分类模型打分。两组结果分别写入以下独立目录：
 
@@ -661,7 +693,7 @@ bash -e internal_time_series/scripts/bash/build_data_4033-5040_samples_12_0.8_Qw
 
 五批结果保存在 `internal_time_series/data/train/deepscaler_phases_12_0.8_8192/Qwen3-8B/` 下，依次对应 `shard0_total40`、`shard1_total40`、`shard2_total40`、`shard3_total40` 和 `shard4_total40`。每个目录中会生成 `summary.jsonl`、`steps.jsonl`、`steps_labeled.jsonl` 和 `steps_monte_carlo_details.jsonl`。
 
-标注进度可以查看 `internal_time_series/log/deepscaler_phases_12_0.8_8192/mc_parallel_work_Qwen3-8B_shardX_total40/` 中的 `worker_shard*.log`，其中 `X` 对应本批的 0～4。中断后的续跑方法见 3.1。
+标注进度可以查看 `internal_time_series/log/deepscaler_phases_12_0.8_8192/mc_parallel_work_Qwen3-8B_shardX_total40/` 中的 `worker_shard*.log`，其中 `X` 对应本批的 0～4。中断后的续跑方法见 4.1。
 
 **（2）合并标注好的训练数据**
 
@@ -1028,7 +1060,7 @@ git -C internal_time_series pull --ff-only origin main
 | 每组训练 | `TRAIN_GPU` | 每条命令使用一张卡；下面列出默认编号，可改成任意空闲物理卡号。 |
 | 每组评测 | `MODEL_PATH`、`EVAL_GPUS` | 默认 `0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15`，需 16 个不重复的物理卡号；前五个任务各两卡 DP，其余六个各一卡，TP=1。 |
 
-例如，`TRAIN_GPU=20 bash ...` 可将某组训练迁到 GPU 20；`MODEL_PATH=/实际模型绝对路径 EVAL_GPUS=16,17,18,19,20,21,22,23,24,25,26,27,28,29,30,31 bash ...` 可整体更换评测卡号。脚本会同步设置父进程可见卡与 Python worker 分组，无需再逐行修改两套 GPU 编号。更换卡数或 DP/TP 策略需另行修改脚本，当前评测列表必须恰好 16 张卡。
+本节沿用默认 `0～15`，按 1.3.4 的 GPU 统筹与其 16 卡评测错峰；可与 1.3.4 的 GPU `31` 训练、1.8 的 `16～22`、2.1 的 `23～28` 同时运行。例如，`TRAIN_GPU=29 bash ...` 可将单组训练迁到统筹方案空闲的 GPU 29（仍需检查实际进程）；显式指定评测卡时可用 `MODEL_PATH=/实际模型绝对路径 EVAL_GPUS=0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15 bash ...`。脚本会同步设置父进程可见卡与 Python worker 分组，无需再逐行修改两套 GPU 编号。更换卡数或 DP/TP 策略需另行修改脚本，当前评测列表必须恰好 16 张卡。
 
 原始训练文件必须已准备好：
 
@@ -1359,7 +1391,7 @@ internal_time_series/scripts/check_reprobe_12_0.8_inputs.py
 | `REPROBE_ROOT` | 当前仓库内 `internal_time_series/ReProbe` 的真实绝对路径。必须与正在运行的脚本属于同一个仓库。 |
 | `MODEL_PATH` | 本机 Qwen3-8B 模型目录的绝对路径。 |
 | `UHEAD_PATH` | 第（2）步下载的 ReProbe UHead 目录绝对路径，包含 `config.yaml`、`weights.pth`。 |
-| `GPU_IDS` | 恰好七个以空格分隔、不重复的物理 GPU 编号。默认 `0 1 2 3 4 5 6`。 |
+| `GPU_IDS` | 恰好七个以空格分隔、不重复的物理 GPU 编号。默认 `16 17 18 19 20 21 22`。 |
 | `RESULTS_ROOT` | 可选，已有结果根目录的真实绝对路径；默认使用当前仓库的 `results/eval/best_of_n_prms/Qwen3-8B`。 |
 | `SOURCE_RESULT_DIR` | 可选，读取哪个 1.4 模型子目录，默认是第（1）步的原始配置文件夹名。 |
 | `PYTHON_BIN` | 可选，默认 `python`；也可设为已安装依赖的 Conda 环境 Python 绝对路径。 |
@@ -1368,22 +1400,22 @@ internal_time_series/scripts/check_reprobe_12_0.8_inputs.py
 
 | GPU_IDS中的位置 | 默认GPU | 数据集 |
 | --- | ---: | --- |
-| 第 1 个 | 0 | `aime` |
-| 第 2 个 | 1 | `math` |
-| 第 3 个 | 2 | `gpqa_diamond` |
-| 第 4 个 | 3 | `calendar` |
-| 第 5 个 | 4 | `meeting` |
-| 第 6 个 | 5 | `logical_deduction_five_objects` |
-| 第 7 个 | 6 | `causal_judgement` |
+| 第 1 个 | 16 | `aime` |
+| 第 2 个 | 17 | `math` |
+| 第 3 个 | 18 | `gpqa_diamond` |
+| 第 4 个 | 19 | `calendar` |
+| 第 5 个 | 20 | `meeting` |
+| 第 6 个 | 21 | `logical_deduction_five_objects` |
+| 第 7 个 | 22 | `causal_judgement` |
 
-主脚本用 `CUDA_VISIBLE_DEVICES` 为每个任务指定物理 GPU，所以传给 ReProbe Python 的 `--gpus 0` 是任务内可见设备编号。只需统一修改 `GPU_IDS`，不要把内部的 `--gpus 0` 改成外部物理编号。评测前先确认这七张卡已释放；若与 1.4、1.7 或其他实验使用同一批 GPU，应等前一任务结束后再启动。
+主脚本用 `CUDA_VISIBLE_DEVICES` 为每个任务指定物理 GPU，所以传给 ReProbe Python 的 `--gpus 0` 是任务内可见设备编号。只需统一修改 `GPU_IDS`，不要把内部的 `--gpus 0` 改成外部物理编号。本节已迁到物理 GPU `16～22`，与 1.3.4、1.7、2.1 的上述统筹配置不重叠。评测前先确认这七张卡已释放；若与 1.4、1.7 或其他实验使用同一批 GPU，应等前一任务结束后再启动。
 
 **（4）先检查输入，再并行评测七个数据集**
 
 先将下列路径占位符改为自己的真实路径，运行只读检查：
 
 ```bash
-REPROBE_ROOT="/你的绝对路径/internal_time_series/ReProbe" MODEL_PATH="/你的模型路径/Qwen3-8B" UHEAD_PATH="/你的模型路径/ReProbe_Qwen3-8B_DeepSeek_anno" GPU_IDS="0 1 2 3 4 5 6" CHECK_ONLY=1 bash internal_time_series/scripts/run_reprobe_phase_uhead_bon_12_0.8.sh
+REPROBE_ROOT="/你的绝对路径/internal_time_series/ReProbe" MODEL_PATH="/你的模型路径/Qwen3-8B" UHEAD_PATH="/你的模型路径/ReProbe_Qwen3-8B_DeepSeek_anno" GPU_IDS="16 17 18 19 20 21 22" CHECK_ONLY=1 bash internal_time_series/scripts/run_reprobe_phase_uhead_bon_12_0.8.sh
 ```
 
 脚本会检查基础模型、UHead、GPU 列表和全部 14 个输入文件，并复用原来的 rollout 解析逻辑检查候选键、步骤对应关系、文本和 `phase_frontier == 2`。检查本身不加载模型或启动 GPU 作业。JSON、候选键或某个数据集完全缺少有效输入时会停止；少量无效 rollout 会显示数量，并由原评测代码记录到输出错误文件。检查结构通过不等于重新验证了 phase 划分参数，仍需确认输入确实来自 1.4。
@@ -1391,7 +1423,7 @@ REPROBE_ROOT="/你的绝对路径/internal_time_series/ReProbe" MODEL_PATH="/你
 检查通过后，使用相同路径和 GPU 配置，去掉 `CHECK_ONLY=1` 正式运行：
 
 ```bash
-REPROBE_ROOT="/你的绝对路径/internal_time_series/ReProbe" MODEL_PATH="/你的模型路径/Qwen3-8B" UHEAD_PATH="/你的模型路径/ReProbe_Qwen3-8B_DeepSeek_anno" GPU_IDS="0 1 2 3 4 5 6" bash internal_time_series/scripts/run_reprobe_phase_uhead_bon_12_0.8.sh
+REPROBE_ROOT="/你的绝对路径/internal_time_series/ReProbe" MODEL_PATH="/你的模型路径/Qwen3-8B" UHEAD_PATH="/你的模型路径/ReProbe_Qwen3-8B_DeepSeek_anno" GPU_IDS="16 17 18 19 20 21 22" bash internal_time_series/scripts/run_reprobe_phase_uhead_bon_12_0.8.sh
 ```
 
 默认读取当前仓库内结果；如果输入不在该位置，在同一命令前增加 `RESULTS_ROOT="/你的实际结果绝对路径/best_of_n_prms/Qwen3-8B"`，如使用其他模型子目录，再增加 `SOURCE_RESULT_DIR="实际模型文件夹名"`。
@@ -1438,7 +1470,7 @@ git -C internal_time_series pull --ff-only origin main
 
 仓库包含完整 `DeltaBench/` 数据、图片、原始及新增评测入口和测试。新增入口还依赖 `Mr-Ben/script/discriminative.py`、`scripts/transformer_bon/`、`scripts/transformer_bon_multi_signal/`、两份原有 Transformer 评分运行时，以及 `build_data/7_forward_multi_signal_time_series_based_on_existing_phases_vllm_qwen.py` 等共享代码。请完整更新仓库，不要只下载三份 Bash。模型权重及训练的 checkpoint/metrics 仍需按 1.2.1、1.4 和 1.7 在服务器准备。
 
-三个启动脚本均支持 `--dry-run`：只打印将执行的命令，不加载模型，也不启动评测。正式运行时去掉该参数。模型按顺序运行，一项失败即停止；各脚本使用的 GPU 有重叠，应等上一份成功结束后再启动下一份。
+三个启动脚本均支持 `--dry-run`：只打印将执行的命令，不加载模型，也不启动评测。正式运行时去掉该参数。模型按顺序运行，一项失败即停止；该节统一使用物理 GPU `23～28`，与 1.8 的 `16～22`、1.3.4 / 1.7 的统筹配置分开。三份脚本在本节内部仍共用 GPU，应等上一份成功结束后再启动下一份；完整组合与错峰安排见 1.3.4 的 GPU 统筹表。
 
 #### 2.1.1 评测1.2.1的六个PRM
 
@@ -1471,12 +1503,12 @@ bash internal_time_series/scripts/bash/eval_deltabench_prms.sh --dry-run
 | `--prm_name`、`--eval_model_name` | 上表后端及模型根目录下对应权重。 |
 | `--samples_per_subset`、`--sample_seed` | `0`、`42`；0 表示所有子集全量评测，seed 不影响全量选择。 |
 | `--step_threshold` | `0.3`；按 section 顺序取第一个分数小于等于该值的位置。 |
-| `--scoring_device` | `"0,1;2,3;4,5"`，三个副本、每副本两卡分片加载，沿用 PRM 的 DP+TP 分组约定。编号相对父进程的可见 GPU 列表。 |
+| `--scoring_device` | `"0,1;2,3;4,5"`，三个副本、每副本两卡分片加载，沿用 PRM 的 DP+TP 分组约定。编号相对父进程的可见 GPU 列表；默认物理分组为 `23,24;25,26;27,28`。 |
 | `--dtype`、`--max_scoring_length` | `float16`、`500000`；长度参数是打分输入检查上限，不扩展模型实际上下文能力。 |
 | `--trust_remote_code` | 开启；各 PRM 使用自己的输入构造和正向 token 默认定义。 |
 | `--overwrite` | 不开启，复用配置匹配的已有结果。 |
 
-按服务器实际可用 GPU 修改 Bash 中的 `SCORING_DEVICE`，并核对当前环境的 `CUDA_VISIBLE_DEVICES`。本脚本不需要 Transformer checkpoint，也不会调用生成或解释模型。
+脚本默认导出 `CUDA_VISIBLE_DEVICES=23,24,25,26,27,28`，可用 `EVAL_GPUS` 更换这六个物理编号；`SCORING_DEVICE="0,1;2,3;4,5"` 保持相对编号不变，三个双卡副本共用 6 张卡，六个 PRM 依次执行。若修改分组，也必须同步核对物理列表和相对编号。本脚本不需要 Transformer checkpoint，也不会调用生成或解释模型。
 
 **（3）依次评测六个模型**
 
@@ -1515,7 +1547,7 @@ bash internal_time_series/scripts/bash/eval_deltabench_transformers_1_4.sh --dry
 | `--checkpoint_path`、`--training_metrics_json` | 上述模型目录中的 `best_model.pt`、`metrics.json`。 |
 | `--confidence_model_path` | `/mnt/wangchenglong/models/Qwen3-8B`。 |
 | `--transformer_type`、`--enable_thinking` | `causal`、`true`。 |
-| `CUDA_VISIBLE_DEVICES` | 默认 `0,1,2,3`，可通过 `EVAL_GPUS` 更换物理 GPU 列表。 |
+| `CUDA_VISIBLE_DEVICES` | 默认 `23,24,25,26`，可通过 `EVAL_GPUS` 更换物理 GPU 列表。 |
 | `--scoring_device` | `cuda:0`，大信号模型在第一张可见卡；当前 Transformer 后端不支持 `"0,1"` 形式的打分模型分组。 |
 | `--value_device` | `"2,3"`，小 Transformer 使用第三、第四张可见卡，DP=1、TP=2；第二张可见卡暂不使用。 |
 | `--dtype`、`--max_scoring_length` | `bfloat16`、`40960`。 |
@@ -1525,7 +1557,7 @@ bash internal_time_series/scripts/bash/eval_deltabench_transformers_1_4.sh --dry
 | `--call_modelname` | 上述完整模型目录名，保持各实验结果独立。 |
 | `--trust_remote_code`、`--overwrite`、`--fold_index` | 开启自定义代码；不覆盖已有兼容打分；fold 保持原加载器推断。 |
 
-需要改路径时，使用 `CONFIDENCE_MODEL_PATH` 设置本地 Qwen3-8B，`TRAIN_ROOT` 设置训练模型目录的上一级，即 `.../12_0.8_8192/Qwen3-8B`。GPU 编号相对脚本导出的可见列表，`EVAL_GPUS` 至少提供四张可见卡，默认顺序下使用物理 GPU 0、2、3。
+需要改路径时，使用 `CONFIDENCE_MODEL_PATH` 设置本地 Qwen3-8B，`TRAIN_ROOT` 设置训练模型目录的上一级，即 `.../12_0.8_8192/Qwen3-8B`。GPU 编号相对脚本导出的可见列表，`EVAL_GPUS` 至少提供四张可见卡，默认顺序下使用物理 GPU `23、25、26`，物理 GPU `24` 可见但不参与计算；本节仍整体保留 `23～28` 给 PRM 阶段。
 
 **（3）运行原始模型评测**
 
@@ -1568,7 +1600,7 @@ bash internal_time_series/scripts/bash/eval_deltabench_multi_signal_1_7.sh --dry
 | `--forward_temperature`、`--forward_top_p`、`--forward_top_k` | `1.0`、`1.0`、`0`，与 1.7 已有信号提取配置一致，计算完整词表熵。 |
 | `--legacy_script_path` | 仓库内 `scripts/3_best_of_n_via_phases_scores_qwen_vllm_multi_signal.py`。 |
 | 公共参数 | 与 2.1.2 相同：Qwen3-8B、`causal`、thinking true、`bfloat16`、输入上限 `40960`、全部子集全部样本、阈值 `0.3`。 |
-| GPU | 默认可见 `0,1,2,3`；`--scoring_device cuda:0 --value_device "2,3"`；模型依次运行。 |
+| GPU | 默认可见 `23,24,25,26`（实际使用物理 `23、25、26`）；`--scoring_device cuda:0 --value_device "2,3"`；模型依次运行。 |
 | 分块与缓存 | 使用多信号参考实现的分块，不传单信号的 `--confidence_chunk_size`；不传 `--overwrite`，fold 保持默认推断，开启 `--trust_remote_code`。 |
 
 logit 使用归一化后的选中 token log probability 的算术平均，gprob 使用 token 概率的几何平均，entropy 使用 token 熵的算术平均。每次运行一种信号及匹配的 checkpoint，然后比较小 Transformer 输出的质量分数是否首次小于等于 `0.3`；不直接将原始 entropy/logit 与阈值比较。全部原始 section 都参与打分，不按熵重划分，也不裁掉原文 `</think>` 后面的 section。
@@ -1585,17 +1617,227 @@ bash internal_time_series/scripts/bash/eval_deltabench_multi_signal_1_7.sh
 
 相同配置中断后重跑原 Bash，可复用成功缓存；更换 checkpoint、阈值、信号、剪枝或其他打分配置时，旧缓存可能触发不兼容错误。保留旧结果时修改 `--call_modelname`；明确重算时将对应 Bash 的 `OVERWRITE` 改为 true。全量重跑会在原输出文件保存本次数据，不会改成其他输出目录。脚本运行时先检查全部所需模型/元数据文件；语法检查和 `--dry-run` 不验证服务器上的权重内容，也不代表已经完成真实 GPU 推理。
 
+## 3 消融实验
+
+### 3.1 状态建模粒度：token级与step级对比
+
+原来的模型先把一个推理步骤内的 token 概率取平均，再根据这些步骤信号判断推理过程的质量。本节让模型直接读取每个 token 的概率，比较保留步骤内部的概率变化，能否帮助模型在多个候选回答中选出更好的答案。这里的 step 是以双换行分隔的推理步骤，phase 是原方法划分的一组步骤；本次改变模型读入序列的粒度，仍在原有 phase 终点学习和取分。
+
+每条训练输入仍是一条完整回答。step 模型每个位置对应一个步骤，token 模型每个位置对应一个 token；四个输入通道分别是当前位置的概率、局部标准差、局部斜率和归一化结束位置。局部统计在本次 `causal` 配置下只使用当前及之前的 token，窗口为最近三个 token。训练仍使用原 Monte Carlo 续写正确率，只在已有标签对应的最后一个 token 计算损失。例如，假设某个 phase 终点的8次续写有6次答对，新模型仍在该终点学习 `0.75`，不向整个 phase 内的 token 复制这个标签。
+
+本节复用 **1.4 的 Qwen3-8B、`original 12/0.8`、生成长度 `8192` 的训练数据**，名称中的“5000条”实际为 **5040条**。forward 一次构造并保留 prob、logit、entropy 三种 token 数据，本次只用 **prob** 训练和评测。训练目标仍是连续正确率回归，损失为 `MSE 0.8＋ranking 0.2`。评测使用 `12_0.8` 划分、最长 `40960` 的七个数据集，不使用 1.3 的 adaptive 训练数据。
+
+#### 3.1.1 路径、数据和GPU准备
+
+**（1）准备环境与已有文件**
+
+在 1.1 所述的 Linux 服务器和 Python 环境中运行，完整同步本节新增代码及已有训练、评测代码。**所有命令从 `internal_time_series` 仓库上一级目录执行。** 默认模型目录为 `/mnt/wangchenglong/models/Qwen3-8B`，物理 GPU `0～31` 必须全部可见。本节 forward 和评测会使用全部32张卡，应等前面章节使用这些卡的任务结束后再启动。
+
+服务器已有仓库时，先从仓库上一级目录更新代码：
+
+```bash
+git -C internal_time_series pull --ff-only origin main
+```
+
+整个 `ablation/` 源码目录、四个评测仓库中的消融入口及本节所需的共享代码均随仓库提供。正式运行仍需服务器上的 Qwen3-8B 权重、下面列出的原始训练分片和 step 基准 checkpoint；复用候选时还需原评测目录中的生成与熵缓存。这些实验资产沿用服务器已有文件，更新代码不会自动下载它们。
+
+训练输入来自以下目录中的 `shard0_total40` 到 `shard4_total40`，每个分片均需自己的 `summary.jsonl` 与 **`steps_labeled.jsonl`**，各1008条，共5040条：
+
+```text
+internal_time_series/data/train/deepscaler_phases_12_0.8_8192/Qwen3-8B/
+```
+
+这一步直接使用已有回答、phase 边界和 Monte Carlo 标签，不重新生成训练回答或重新标注。step 对照使用 1.4 的原始配置，训练目录为：
+
+```text
+internal_time_series/results/train/phase_predict/12_0.8_8192/Qwen3-8B/Qwen3-8B_5000_12_0.8_8192_transformer_prob_multi_dim_causal_hybrid_a0.8_p0.2_l8_h12_d384_dffn1536_r0.25_1e-6_b1/
+```
+
+目录中需有 `best_model.pt` 和 `metrics.json`。启动程序会读取实际训练记录，核对模型尺寸、损失、学习率、每批样本数和五折设置；若有 `split_manifest.json`，还会沿用其中的问题分组。没有该文件时，使用原程序相同的分组方法和随机种子。token 数据构造后，训练前还会核对有效轨迹数和问题组数，避免两种粒度实际使用了不同数量的数据。原 step checkpoint 直接用于对照，不重新训练。
+
+七份评测题库来自 `internal_time_series/deepscaler/data/test/` 中的 `aime.json`、`math.json`、`gpqa_diamond.json`、`calendar.json`、`meeting.json`、`logical_deduction_five_objects.json` 和 `causal_judgement.json`。
+
+**（2）预览命令并检查服务器输入**
+
+```bash
+# 只打印各阶段命令与GPU分配，不加载模型。
+bash internal_time_series/ablation/ablation_2/run_prob_12_0.8_8192_40960_32gpu.sh --dry_run
+
+# 在服务器检查模型目录、基准训练记录、数据文件和GPU可见性。
+bash internal_time_series/ablation/ablation_2/run_prob_12_0.8_8192_40960_32gpu.sh --stage preflight
+```
+
+模型路径不同时，可在下面任一命令前设置 `MODEL_PATH=/实际模型目录/Qwen3-8B`。统一入口也支持 `--model_path`、`--reference_train_dir`、`--input_root`、`--gpus` 等覆盖项；默认配置已按本节服务器及 `0～31` 号卡准备，无需手动修改各评测入口中的 GPU 编号。
+
+#### 3.1.2 forward构造token级多信号训练数据
+
+**（1）并发处理五个原始分片**
+
+```bash
+bash internal_time_series/ablation/ablation_2/run_prob_12_0.8_8192_40960_32gpu.sh --stage forward
+```
+
+本阶段并发调用原来的 `ablation/ablation_2/1_forward_token_multi_signal.py`，每张卡独立加载 Qwen3-8B，处理不同轨迹，TP 均为1。五个分片的分配如下：
+
+| 原始分片 | 样本范围 | 物理 GPU |
+| --- | --- | --- |
+| `shard0_total40` | 1～1008 | 0～6 |
+| `shard1_total40` | 1009～2016 | 7～13 |
+| `shard2_total40` | 2017～3024 | 14～19 |
+| `shard3_total40` | 3025～4032 | 20～25 |
+| `shard4_total40` | 4033～5040 | 26～31 |
+
+对已有完整回答重新前向时，每条轨迹的一次计算同时提取 prob、logit、entropy，计算方式沿用原脚本。提取参数为 `temperature=1.0`、`top_p=1.0`、`top_k=0`，不做 attention token 剪枝；使用 `bfloat16` 和 `logit_chunk_size=32`，按小块计算词表分数，避免常驻完整的“全部 token × 词表”矩阵。
+
+**（2）检查三种合并后的数据**
+
+每个输出分片分别保留 `tokens_labeled_prob.jsonl.gz`、`tokens_labeled_logit.jsonl.gz`、`tokens_labeled_entropy.jsonl.gz`。五个分片完成后按原始顺序分别合并，默认目录为：
+
+```text
+internal_time_series/data/train/deepscaler_phases_12_0.8_8192_token_prob/Qwen3-8B/
+```
+
+该目录下的三个合并文件为：
+
+```text
+tokens_labeled_1-5040_prob.jsonl.gz
+tokens_labeled_1-5040_logit.jsonl.gz
+tokens_labeled_1-5040_entropy.jsonl.gz
+```
+
+目录名中的 `token_prob` 沿用本次运行入口的默认路径，目录内实际保留全部三种信号。每行仍对应一条完整回答，包含 token 信号数组、原始步骤与标签位置；未标注 token 不作为零标签。文件使用 gzip 压缩，合并时直接连接同信号的压缩分片；后续训练只读取其中的 prob 文件。
+
+#### 3.1.3 并行五折训练token级prob模型
+
+**（1）核对与step基准相同的训练设置**
+
+| 项目 | 本次配置 |
+| --- | --- |
+| 模型 | `causal` Transformer，8层，`d_model=384`，`nhead=12`，`dim_feedforward=1536`，dropout `0.25`。 |
+| 输入 | prob及其局部统计、相对位置，共4通道；按训练部分的统计量标准化。 |
+| 优化 | 学习率 `1e-6`，batch size `1`，weight decay `1e-3`，TP=1。 |
+| 损失 | `0.8 × MSE + 0.2 × ranking_loss`，排序温度 `0.2`，只在已有标签的终点计算。 |
+| 数据划分 | 按问题分组，五折 GroupKFold；测试比例、随机种子及已有分组记录沿用基准。 |
+| 训练轮数与停止条件 | 从基准 `metrics.json` 读取训练上限、patience、min_delta、梯度裁剪和 warmup 设置。 |
+| 位置容量 | token 模型显式使用 `max_len=40960`。 |
+
+**位置容量是粒度改变后的必要调整：原模型的2048按 step 计数，新模型按 token 计数，设为40960。** 扩展的是固定位置编码，不增加可学习参数。训练回答仍来自原有 `8192` 数据，不把 token 轨迹截成2048；Best-of-N 阶段允许最长40960。
+
+**（2）同时训练五个验证折，再完成最终重训**
+
+```bash
+bash internal_time_series/ablation/ablation_2/run_prob_12_0.8_8192_40960_32gpu.sh --stage train
+```
+
+入口为 `ablation/ablation_2/2_train_token_prob_parallel_cv.py`。五个独立的验证折分别在物理 GPU `0～4` 上同时训练，保留原各折随机种子和训练流程。五折完成后，沿用原方法，根据各折最佳轮数选择最终训练轮数、汇总学习率安排，再在 GPU `0` 上用非测试数据完成最终重训。
+
+每批仍只有1条轨迹，因此本阶段利用五个折之间的独立性并行，不把训练 batch size 改为32；最终重训使用一张卡。本节的32卡配置主要用于前面的数据构造和后面的七任务评测，不表示训练阶段始终占满32张卡。
+
+训练结果保存到以下独立目录，后续评测加载根目录最终重训的 `best_model.pt` 与 `metrics.json`：
+
+```text
+internal_time_series/results/train/ablation_2/12_0.8_8192/Qwen3-8B/Qwen3-8B_5000_12_0.8_8192_transformer_token_prob_multi_dim_causal_hybrid_a0.8_p0.2_l8_h12_d384_dffn1536_r0.25_1e-6_b1/
+```
+
+各折权重和日志在 `fold_*/` 下保留。诊断 CSV 只记录有监督的终点，模型输入仍包含完整 token 序列，避免把每个 token 都展开成巨大的结果表。
+
+#### 3.1.4 七个数据集的Best-of-N评测
+
+**（1）复用原step模型的候选回答与熵缓存**
+
+比较两种粒度时，应尽量让它们从同一批候选回答中选择。默认 `--cache_mode auto` 会在 `internal_time_series/results/eval/best_of_n_prms/Qwen3-8B/{数据集}_12_0.8/` 下查找 3.1.1 基准模型目录中的生成与熵缓存，也兼容前文使用的旧目录名 `Qwen3-8B_deepscaler5000_transformer_prob_multi_dim_causal_hybrid_a0.8_p0.2_l8_h12_d384_dffn1536_5000_r0.25_1e-6_b1`。
+
+复制的只有候选生成与熵文件，token 模型会重新构造自己的输入并评分。数学任务读取 `.generation_tmp.jsonl`、`.token_entropies.jsonl`，GPQA/BBH 读取 `.bon_generation.jsonl`、`.bon_token_entropies.jsonl`，NaturalPlan 的生成文件位于 `.staging/.bon_generation.jsonl`。候选及熵缓存完整时，直接使用已有 token 概率和熵，不再额外对回答执行 Qwen 前向。缺少记录时，默认按原参数补齐生成或熵计算。
+
+本次缓存来源记录在运行日志目录中的 `candidate_cache_sources.json`。若补生成了候选，需要结合该记录判断比较范围；仅有相同随机种子不能证明候选完全相同。希望缺少任一任务的生成缓存就停止时，可使用 `--cache_mode required`，但已有缓存文件也应包含本次所需的完整候选。
+
+**（2）并发评测七个任务**
+
+```bash
+bash internal_time_series/ablation/ablation_2/run_prob_12_0.8_8192_40960_32gpu.sh --stage eval
+```
+
+| 数据集 | 物理 GPU | 评测入口（均位于 `internal_time_series/` 下） |
+| --- | --- | --- |
+| `aime` | 0、1 | `ablation/ablation_2/3_best_of_n_token_prob.py` |
+| `math` | 2～11 | 同上 |
+| `gpqa_diamond` | 12～15 | `GPQA/baselines/run_transformer_bon_ablation_2_multi_signal.py` |
+| `calendar` | 16～19 | `NaturalPlan/run_transformer_bon_ablation_2_multi_signal.py` |
+| `meeting` | 20～25 | 同上 |
+| `logical_deduction_five_objects` | 26～28 | `BBH/run_transformer_bon_ablation_2_multi_signal.py` |
+| `causal_judgement` | 29～31 | 同上 |
+
+每个任务内部均使用单卡完整模型副本处理不同候选，生成、必要的熵计算和小 Transformer 评分均为 TP=1。默认分配对应 `--eval_gpu_counts 2,10,4,4,6,3,3`；需要调整时，七项卡数之和须等于 `--gpus` 给出的总卡数。物理卡与进程内编号由统一入口自动对应。
+
+| 公共参数 | 本次配置 |
+| --- | --- |
+| 生成模型与信号 | Qwen3-8B，thinking 开启，使用 token 级 prob checkpoint 及其训练 `metrics.json`。 |
+| phase | `phase_partition_algorithm=original`、`num_segments=12`、`entropy_threshold=0.8`。 |
+| 长度 | `max_tokens=40960`、`max_model_len=40960`。 |
+| 候选与比较规模 | 每题最多8个候选，比较 `N=1、2、4、8`。 |
+| 回答合分 | 取 phase 终点的 token 模型分数，沿用 `product`、`min`、`mean`、`last` 四种方法。 |
+| 小模型评分批量 | `scoring_batch_size=1`，指每张 GPU 每次处理一条完整 token 轨迹。 |
+| 判题与统计 | 沿用各数据集原有的正确性判断、候选抽样及结果格式。 |
+
+长 token 序列的显存需求与 step 序列不同，默认先使用每卡评分批量1。服务器实测显存充足时，可用 `--scoring_batch_size` 调整，不改变训练的 batch size。最终 `summary/steps` 仍沿用原评测结构，不额外输出逐 token 的大评分表。
+
+#### 3.1.5 一次运行、结果位置与中断恢复
+
+**（1）一次完成整个流程**
+
+希望依次完成检查、三信号数据构造、prob 训练、七任务评测和结果汇总时，直接运行以下命令；前面的 `--stage` 命令用于需要单独执行某一阶段的情况：
+
+```bash
+bash internal_time_series/ablation/ablation_2/run_prob_12_0.8_8192_40960_32gpu.sh
+```
+
+修改模型路径并要求已有候选缓存时，可使用：
+
+```bash
+MODEL_PATH=/实际模型目录/Qwen3-8B bash internal_time_series/ablation/ablation_2/run_prob_12_0.8_8192_40960_32gpu.sh --cache_mode required
+```
+
+**（2）查看评测结果和对照汇总**
+
+七组 token 评测分别保存到：
+
+```text
+internal_time_series/results/eval/ablation_2/Qwen3-8B/{数据集}_12_0.8/Qwen3-8B_5000_12_0.8_8192_transformer_token_prob_multi_dim_causal_hybrid_a0.8_p0.2_l8_h12_d384_dffn1536_r0.25_1e-6_b1/
+```
+
+各任务保留自身的 `metrics.csv` 等原有产物。对照汇总位于 `internal_time_series/results/eval/ablation_2/Qwen3-8B/prob_12_0.8_comparison/`：
+
+| 文件 | 内容 |
+| --- | --- |
+| `accuracy_comparison.csv` | 按数据集、N值和合分方法列出 step/token 准确率及 `token - step` 的百分点差。 |
+| `comparison.csv` | 保留各评测程序原始指标列，同时注明数据集、状态粒度和指标文件来源。 |
+| `结果说明.txt` | 解释列的含义、缺失结果和候选缓存对比较范围的影响。 |
+
+缺少旧 step 评测结果的位置留空，不补成0。汇总只读取实际存在的结果，不重新运行 step 评测，也不自动挑选各任务最佳合分方法后宣称总体提升。完整流程及单独 `--stage eval` 成功后会生成汇总；需要单独刷新时运行：
+
+```bash
+bash internal_time_series/ablation/ablation_2/run_prob_12_0.8_8192_40960_32gpu.sh --stage report
+```
+
+**（3）检查日志并恢复中断任务**
+
+总日志在 `internal_time_series/results/eval/logs/ablation_2_prob_32gpu/{时间与进程号}/` 下，包括 `forward_shard0.log` 到 `forward_shard4.log`、`train.log` 和七份数据集日志；各折训练日志在训练目录的 `fold_*/parallel_train.log`。
+
+相同配置中断后重新运行原命令。forward 沿用原脚本的 `--resume`，完整的三信号分片会跳过；若只生成了部分最终文件，或中间三种信号记录不一致，程序会停止并指出目录，应先按原 forward 脚本要求修复该分片。训练按完整 fold 恢复，已完成折不重训，未完成折从头训练；最终重训中断时，该重训阶段从头开始。评测沿用原程序的缓存恢复机制。修改输入或训练配置后，应先核对兼容性，必要时另设数据、训练和评测输出目录。
+
+本地小样本检查用于核对标签位置、并行训练流程、七个入口和缓存路径，不能代替服务器上的完整实验。`--dry_run` 不读取权重，`--stage preflight` 也不代表已完成8192/40960长度的 GPU 运行；实际速度、显存和两种粒度的准确率差异以正式运行的日志和结果为准。更多入口说明见 [ablation_2 说明](ablation/ablation_2/README.md) 和 [32卡运行说明](ablation/ablation_2/RUN_PROB_32GPU.md)。
+
 > **实验运行顺序到此结束。以下内容用于按需理解、修改或恢复命令，不是需要接着执行的任务。**
 
 ---
 
-## 3 构造训练数据代码的参数说明
+## 4 构造训练数据代码的参数说明
 
-### 3.1 命令修改与断点续跑
+### 4.1 命令修改与断点续跑
 
 #### Bash的三条命令各做什么
 
-一个Bash包含三条命令：先生成回答，判断每个回答的正确性，再对推理前缀做 Monte Carlo 标注。恢复前先分清自己停在哪一条命令；修改实验时，也只改对应的那条命令。普通 Bash 的三步如下，拆分与合并在 3.3 介绍。
+一个Bash包含三条命令：先生成回答，判断每个回答的正确性，再对推理前缀做 Monte Carlo 标注。恢复前先分清自己停在哪一条命令；修改实验时，也只改对应的那条命令。普通 Bash 的三步如下，拆分与合并在 4.3 介绍。
 
 | 顺序 | Python 文件 | 作用和产物 |
 | --- | --- | --- |
@@ -1614,7 +1856,7 @@ step 置信度 `token_avg_confidence` 是该 step 内实际生成 token 概率 `
 | 参数 | 当前值 | 含义及怎么改 |
 | --- | --- | --- |
 | `--input_json` | `.../deepscaler_random_shuffled.json` | JSON 数组题库，每题包含 `problem`、`answer`。换路径或文件时保持顺序与版本一致，否则同一 shard 会变成不同题目。 |
-| `--model_path` | 本机模型绝对路径 | 生成模型和 tokenizer 来源，标注阶段也须改为同一模型；跨系列切换见 3.2。 |
+| `--model_path` | 本机模型绝对路径 | 生成模型和 tokenizer 来源，标注阶段也须改为同一模型；跨系列切换见 4.2。 |
 | `--summary_jsonl` | 本批 `summary.jsonl` | 完整回答、长度、step 置信度序列和 phase 范围的输出路径。 |
 | `--step_jsonl` | 本批 `steps.jsonl` | 全部 steps、置信度、token 起点和 phase 标记的输出路径；后续使用 `--steps_path` 读取，注意单复数。 |
 | `--max_tokens` | `16384` | 原始回答最多新增 token 数，不强制生成到上限。 |
@@ -1743,7 +1985,7 @@ size = q + (1 if i < r else 0)
 
 恢复哪一步，就单独执行哪条 Python 命令。现有 Bash 不接收额外 CLI 参数，`bash 文件.sh --resume` 或 `bash 文件.sh --K 4` 不会修改内部命令。不加恢复选项就重跑整个 Bash，可能重新生成并追加重复记录。
 
-### 3.2 更换模型系列
+### 4.2 更换模型系列
 
 当你想让另一个系列的模型生成轨迹并为自己的轨迹标注时，需要同时切换生成和标注两条命令的模型及提示词模板。在这个项目中，生成阶段和 Monte Carlo标注阶段支持两种prompt模板，并且每个阶段各配套了两种不同的python文件： **Qwen系列的用带_qwen后缀的python文件，用Qwen的提示词模板，DeepSeek系列的用不带后缀的通用python文件，用通用的提示词模板**。下面列出两条路线的对应文件，再说明需要一起修改哪些地方。
 
@@ -1761,7 +2003,7 @@ DeepSeek 名称中虽然带 Qwen，本项目仍使用不带 `_qwen` 的通用脚
 
 题目分片独立于模型：DeepSeek 这批用 `--num_input_parts 40 --input_part_id 5` 是实验计划的选择，换模型不会自动选中这批题目。
 
-### 3.3 sharded：人工把标注分给多台服务器
+### 4.3 sharded：人工把标注分给多台服务器
 
 如果一批数据由一台服务器标注太慢，可以先把已经生成的题目分成 5 个文件，让五台服务器同时各标一份，最后收集结果再合并。这是在分配不同题目的标注工作，不是在用 TP 把一份模型拆到多台机器。你需要人工启动服务器，并为每台准备它负责的那条命令。
 
