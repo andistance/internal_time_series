@@ -84,9 +84,7 @@ class ArraySource:
         if self.signal == "text":
             result[:, 0] = self.ids
         else:
-            native = read(self.directory, self.descriptor, float32=True)
-            result[:, :-1] = native.numpy()
-            del native
+            read(self.directory, self.descriptor, float32=True, out=torch.from_numpy(result[:, :-1]))
         response_length = self.length - self.prompt_len
         scale = max(response_length,1) if self.position_mode=="relative" else 8192
         result[:, -1] = np.clip((np.arange(self.length) - self.prompt_len + 1) / scale, 0., 1.)

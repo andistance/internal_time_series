@@ -1,5 +1,7 @@
 # 信息提取消融：文本、最后一层 hidden states 与置信度
 
+本次5040条 `12_0.8_8192` 数据、两组 token 模型训练及七数据集40960长度评测的完整运行入口见 [38卡运行说明](RUN_INFORMATION_32GPU.md)。新的 Bash 入口以 `38gpu.sh` 结尾，旧 `32gpu.sh` 入口继续兼容，默认 GPU 均为0～37。
+
 本目录新增文本与 hidden-state 两个 token 级模型分支，原有 `scripts`、`build_data`、`ablation/ablation_2` 和四个 benchmark 的旧入口不修改。代码复用原有训练损失、来源采样、按题目分组、CV/最终重训，以及 benchmark 的候选生成、答案判分和报告逻辑。
 
 ## 模型与监督
@@ -94,7 +96,9 @@ hidden/shard0/
 - 所有转换都可逆。直接保存 native FP16/BF16/FP32/FP64 字节，没有 FP32→FP16 转换、量化、PCA、池化或丢 token。每块解压后核对原始字节 SHA256，BF16、NaN、Inf 和负零的位模式也保留。
 - 训练按索引独立解压当前样本的块，不需要将全部 hsc 解压到磁盘或放入内存。存储比率必须在真实 hidden 样本上测量；小型测试模型的比率不能代表 Qwen3-8B。
 
-中断后使用相同配置加 `--resume`；完整样本以索引行提交，损坏的末尾索引行可修复，之前的坏行不会被忽略。未提交的压缩块可能成为孤立数据，因此频繁强杀可能留下少量额外磁盘占用。最终 `samples.jsonl` 用临时文件合并后原子提交，不重写已经完成的分片。
+构造时会重叠下一条前向和上一条向量的压缩保存，默认每个 GPU 进程使用2个压缩线程，最多保留前后两条 CPU 向量。`--compression_workers` 可调整线程数。训练按块直接解压到输入数组，在线评测也减少了完整 FP32 中间数组的复制。压缩格式及其位重排布局与已有数据兼容。
+
+中断后使用相同模型和输入加 `--resume`。恢复时保留原数据分区，GPU池和压缩线程数可调整。完整样本以索引行提交，损坏的末尾索引行可修复，之前的坏行不会被忽略。未提交的压缩块可能成为孤立数据，因此频繁强杀可能留下少量额外磁盘占用。最终 `samples.jsonl` 用临时文件合并后原子提交。
 
 ## 2. 文本训练：直接读取原 JSONL
 
@@ -120,6 +124,23 @@ python ablation/ablation_1_tokens/2_train_hidden_states_regress_phase_correctnes
 模型路径、native dtype 和维度从 manifest/样本描述符读取。训练不加载大模型，也不进行大模型 forward。多个来源保留原 `--input_files/--source_names` 行为；同次训练的 hidden 来源必须使用相同的特征模型和提取定义。数据读取是 lazy 的，创建 DataLoader 不会提前解压整个数据集。
 
 两个分支各换成相应 scalar/binary 文件即可训练分类版本。回归入口保留原 `--gpu_groups '0,1;2,3' --tensor_parallel_size 2` 及全局 batch_size 语义；分类入口沿用原分类代码的单模型参数，不额外宣称支持训练 TP。
+
+两个回归入口支持与原 `kford_dpfold.py` 相同的 `--fold_gpu_ids` 参数。它按折的顺序接收可见 GPU 编号，每折启动一个独立进程。重复编号会让这些折在同一张卡上同时训练。例如，在原训练命令中加入以下参数，即可选择对应的五折运行方式。
+
+```bash
+# 五折分别使用五张可见卡。
+--use_group_kfold --num_folds 5 --fold_gpu_ids 0 1 2 3 4
+
+# 第一、二折共用可见卡0，第三、四、五折共用可见卡1。
+--use_group_kfold --num_folds 5 --fold_gpu_ids 0 0 1 1 1
+
+# 五折都在同一张可见卡上同时训练。
+--use_group_kfold --num_folds 5 --fold_gpu_ids 0 0 0 0 0
+```
+
+编号遵循 `CUDA_VISIBLE_DEVICES` 的顺序。例如，设置 `CUDA_VISIBLE_DEVICES=6,7` 后，参数中的 `0` 对应物理卡6，`1` 对应物理卡7。省略 `--fold_gpu_ids` 时，沿用串行交叉验证。并行时每折在指定单卡上训练完整模型，每折的 batch size、随机种子、分组和训练设置沿用原流程。原 `--gpu_groups` 与 `--tensor_parallel_size` 控制最终重训阶段的布局，默认在第一张可见卡上重训。
+
+各折完成后，按原折序汇总验证预测、最佳轮数和学习率安排，再执行最终重训和独立测试。每折的过程日志保存在 `fold_*/parallel_train.log`。同卡并行时，各进程的模型、优化器与当前批次共同占用该卡显存，实际可并行的折数取决于模型和序列长度。隐藏向量仍按当前样本读取，进程之间仅传递样本标识和配置。
 
 原训练文件名和指标协议保留，metrics 附加 adapter、signal、state_granularity 和参数统计。两条分支默认使用相同的相对响应进度；回归入口的原 `--position_mode absolute` 仍保留，以8192为分母并裁剪到[0,1]，评测自动跟随训练元数据。分类入口沿用原相对进度设定。不做跨全数据集的向量标准化，归一化由输入 LayerNorm 学习。`window_dataset.csv` 只输出监督端点；`step_idx/num_steps` 在这些诊断行里表示 token 状态索引/数量，并附加 original_step_idx。`conf/local_conf_std/local_conf_slope` 保留原列名但为空，避免误称向量信号为置信度。
 

@@ -1,6 +1,6 @@
 # 推理轨迹数据构造
 
-当前实验包括六个 PRM 在 `40960` 长度下的 Best-of-N 评测，以及自适应划分下不同训练方式的分析。PRM 评测流程见 1.2，自适应划分的分析实验见 1.3，5000 条 `12_0.8` 训练数据的构造、训练与评测见 1.4，ReProbe UHead 的 phase 级 Best-of-N 评测见 1.5，三组 phase 参数的 LiveCodeBench 评测见 1.6，DeltaBench 的 PRM、原始 Transformer 和多信号模型评测见 2.1，token 级与 step 级状态建模的消融实验见 3.1，构造训练数据代码的参数说明见第 4 节，历史实验流程见 README 备份。
+当前实验包括六个 PRM 在 `40960` 长度下的 Best-of-N 评测，以及自适应划分下不同训练方式的分析。PRM 评测流程见 1.2，自适应划分的分析实验见 1.3，5000 条 `12_0.8` 训练数据的构造、训练与评测见 1.4，ReProbe UHead 的 phase 级 Best-of-N 评测见 1.5，三组 phase 参数的 LiveCodeBench 评测见 1.6，DeltaBench 的 PRM、原始 Transformer 和多信号模型评测见 2.1，token 级与 step 级状态建模的消融实验见 3.1，token 级文本与隐藏向量的信息来源对比见 3.2，构造训练数据代码的参数说明见第 4 节，历史实验流程见 README 备份。
 
 ## 1. 安装、运行与使用说明
 
@@ -1827,9 +1827,357 @@ bash internal_time_series/ablation/ablation_2/run_prob_12_0.8_8192_40960_32gpu.s
 
 本地小样本检查用于核对标签位置、并行训练流程、七个入口和缓存路径，不能代替服务器上的完整实验。`--dry_run` 不读取权重，`--stage preflight` 也不代表已完成8192/40960长度的 GPU 运行；实际速度、显存和两种粒度的准确率差异以正式运行的日志和结果为准。更多入口说明见 [ablation_2 说明](ablation/ablation_2/README.md) 和 [32卡运行说明](ablation/ablation_2/RUN_PROB_32GPU.md)。
 
-> **实验运行顺序到此结束。以下内容用于按需理解、修改或恢复命令，不是需要接着执行的任务。**
-
 ---
+
+### 3.2 信息提取方式：token级文本、最后一层隐藏向量与置信度信号对比
+
+3.1 比较的是模型按 token 还是按 step 读取推理过程。本节固定为 **token 级状态建模**，比较模型在每个 token 位置读取什么信息：原始文本、Qwen3-8B 最后一层的隐藏向量，或原来的置信度信号。隐藏向量是大模型读过问题和前面回答后，在当前位置形成的一组数值，可以理解为这个位置的上下文表示。
+
+本节新运行文本与隐藏向量两组实验；置信度对照复用3.1的 **token prob** 模型及其评测结果。prob、logit、entropy 都属于置信度信号，但本节统一入口只新训练 `text` 和 `hidden_states`，自动汇总的置信度对照只有已存在的 token prob，不会额外训练 logit、entropy 模型。
+
+两组均复用 **1.4中 Qwen3-8B 已生成的 `original 12/0.8`、生成长度8192的训练数据**，名称中的“5000条”实际为5040条。保留同一批回答、原 phase 边界、Monte Carlo 标签和问题分组，使用连续正确率回归与 `MSE 0.8＋ranking 0.2`。评测仍为 `original 12/0.8`、最长40960的七个数据集。本节的全部操作、GPU调整方法和恢复说明都写在下面，无需跳到其他实验说明文件。
+
+#### 3.2.1 环境、已有数据和模型输入
+
+**（1）准备服务器上的代码与实验资产**
+
+在1.1所述的 Linux、Conda 和 CUDA 环境中运行。**所有命令均从 `internal_time_series` 仓库的上一级目录执行。** 默认模型目录为 `/mnt/wangchenglong/models/Qwen3-8B`，本节当前使用物理 GPU `0～37` 共38张卡。若部分卡正被其他实验占用，先按3.2.6调整可用卡列表，再启动本节实验。
+
+服务器已有仓库时，先更新代码，并安装用于快速无损压缩的可选依赖：
+
+```bash
+git -C internal_time_series pull --ff-only origin main
+python -m pip install zstandard
+```
+
+安装 `zstandard` 后，默认压缩策略会优先使用它；未安装时使用标准库 zlib。正式运行依赖服务器已有的模型权重、训练数据、参考 checkpoint，以及按需复用的评测候选缓存，更新代码不会自动下载这些资产。
+
+| 资产 | 路径与要求 |
+| --- | --- |
+| 冻结的生成与特征模型 | `/mnt/wangchenglong/models/Qwen3-8B`；使用原生成数据对应的权重、tokenizer 和 Qwen thinking 提示词配置。 |
+| 原始训练数据 | `internal_time_series/data/train/deepscaler_phases_12_0.8_8192/Qwen3-8B/`，包含 `shard0_total40`～`shard4_total40`。各分片需有同批次的 `summary.jsonl` 和 `steps_labeled.jsonl`，各1008条。 |
+| 文本训练输入 | 上述目录中的 `steps_labeled_1-5040.jsonl`；缺失时入口调用已有合并程序生成，已有文件会逐条核对五个原始分片。 |
+| 评测题库 | `internal_time_series/deepscaler/data/test/` 下的七份 JSON：`aime`、`math`、`gpqa_diamond`、`calendar`、`meeting`、`logical_deduction_five_objects`、`causal_judgement`。 |
+| 旧候选与熵缓存 | 默认从 `internal_time_series/results/eval/best_of_n_prms/Qwen3-8B/{数据集}_12_0.8/` 中的原 step 基准模型目录读取，缺少缓存时按原评测参数补齐。 |
+
+参考训练目录如下，需要其中的 `best_model.pt` 和 `metrics.json`；存在 `split_manifest.json` 时，两组也复用该问题分组记录：
+
+```text
+internal_time_series/results/train/phase_predict/12_0.8_8192/Qwen3-8B/Qwen3-8B_5000_12_0.8_8192_transformer_prob_multi_dim_causal_hybrid_a0.8_p0.2_l8_h12_d384_dffn1536_r0.25_1e-6_b1/
+```
+
+**（2）理解两组模型分别读取什么、在哪里学习标签**
+
+设一条回答有 `T` 个 token，问题及提示词有 `P` 个 token，原 Qwen 模型的表示维度为 `D`。两组小 Transformer 的主干相同，输入适配方式如下：
+
+| 分支 | 每条训练输入 | 输入适配与训练范围 |
+| --- | --- | --- |
+| 文本 `text` | 问题提示词与完整回答的 token ID，加响应内的相对进度，读取形状为 `[P+T, 2]`。 | 用 Qwen3-8B 已训练好的词嵌入表查出向量，冻结该表；输入 LayerNorm、向384维的投影、进度投影及小 Transformer 参与训练。无需提前构造文本向量文件。 |
+| 隐藏向量 `hidden_states` | 每个回答 token 对应的最后一层向量，加相对进度，形状为 `[T, D+1]`。 | Qwen 在“提示词＋完整回答”上前向，保存每个回答 token **读入之后、词表输出层之前**的最后一层表示。小模型训练时只读取这些向量，训练自己的适配层和 Transformer，不加载 Qwen 做反向传播。 |
+| 置信度对照 `prob` | 沿用3.1的每 token 概率、局部统计和相对位置，共4个通道。 | 复用3.1已训练的 token prob 模型，不读取本节隐藏向量文件。 |
+
+文本分支把 prompt 放入小模型，使回答位置能看到题目上下文；隐藏向量本身已经由 Qwen 结合 prompt 计算，因此只保存回答部分。两组都保留完整 token 顺序。冻结词嵌入表不会重复写入每个 fold 的 checkpoint，评测仍需可访问原模型权重或一致的外部词嵌入文件。主干相同不表示总参数量完全相同，比较时应同时看 `metrics.json` 中的可训练参数和冻结词嵌入参数统计。
+
+监督只放在原有 `step_prospective_correctness` 对应的终点，其余 token 用掩码排除，不当作正确率0。举一个假设例子：某个 phase 在回答的第100个 token 结束，8次 Monte Carlo 续写有6次答对，则隐藏向量分支在索引99处学习 `0.75`，文本分支在索引 `P+99` 处学习同一标签；不会给前100个 token 都复制 `0.75`。prompt 位置也没有训练标签。
+
+#### 3.2.2 先检查，再启动两条并行流程
+
+**（1）预览并检查输入**
+
+```bash
+# 只打印构造、训练和评测计划，不加载模型或占用GPU。
+bash internal_time_series/ablation/ablation_1_tokens/run_information_12_0.8_8192_40960_38gpu.sh --dry_run
+
+# 在服务器检查原始分片、参考配置、题库、模型路径和GPU可见性。
+bash internal_time_series/ablation/ablation_1_tokens/run_information_12_0.8_8192_40960_38gpu.sh --stage preflight
+```
+
+模型放在其他位置时，可以在本节任一启动命令前设置 `MODEL_PATH=/实际模型目录/Qwen3-8B`，或使用 `--model_path`。其他路径通过 `--input_root`、`--reference_train_dir`、`--hidden_root`、`--train_root`、`--eval_root`、`--cache_root` 覆盖。原模型路径变化时，应确认仍是同一份权重与 tokenizer，已有表示数据和 checkpoint 会检查其一致性。
+
+**（2）推荐使用完整Bash，让能独立进行的工作交错执行**
+
+```bash
+bash internal_time_series/ablation/ablation_1_tokens/run_information_12_0.8_8192_40960_38gpu.sh
+```
+
+文本训练所需的文本已经存在，可以与隐藏向量构造同时开始。Bash 会启动两条后台流程，各自满足依赖后立即进入下一阶段：文本训练完成后进行文本评测；隐藏向量构造完成后训练隐藏向量模型，再进行隐藏向量评测。运行期间，评测从共享卡池中领取可用 GPU。
+
+| 工作 | 默认物理 GPU | 开始条件与后续工作 |
+| --- | --- | --- |
+| 文本五折训练及最终重训 | 0～4 | 输入检查完成即可开始；整组结束后提交文本评测。 |
+| 隐藏向量构造 | 5～37，共33张 | 与文本训练同时开始；五个原始分片完成并合并索引后进入隐藏向量训练。 |
+| 隐藏向量五折训练及最终重训 | 5～9 | 依赖隐藏向量数据完成；无需等待文本训练或文本评测结束。 |
+| 文本评测 | 从0～37中领取空闲卡 | 依赖文本模型完成；可以与仍在进行的隐藏向量构造或训练重叠。 |
+| 隐藏向量评测 | 与文本评测共享空闲卡 | 依赖隐藏向量模型完成，以及对应文本评测分片的候选、熵缓存准备好；无需等待全部文本评分完成。 |
+
+例如，若文本模型先训练完成，文本评测可以先用0～4及已释放的其他卡；隐藏向量构造结束后，5～9号卡用于隐藏向量训练，其余可用卡继续评测。5～9号卡在隐藏向量模型训练完成前为其预留，防止一个长评测任务提前占用这些卡而拖延训练。隐藏向量模型完成后，预留解除，两组评测继续竞争领取空闲卡。
+
+共享卡池通过进程锁防止本次实验的构造、训练、评测重复使用同一张卡。**这里的“动态”是已启动任务结束后，后续任务可以领取释放的卡。** 脚本不会自动发现其他实验占用的 GPU，也不会迁移正在运行的模型。启动前应只把本实验可用的卡放入列表，不同启动实例默认也不共享同一个锁目录。
+
+当前锁的释放单位是一个原始分片的构造作业或一整组训练作业。某个构造 worker 或某一折提前结束时，其所在作业持有的卡不会逐张提前释放；最终重训只用一张卡时，训练组内其余卡仍被预留。因此这套安排减少了阶段之间的整体等待，但不保证38张卡从头到尾全部满载。数据依赖、任务尾部和最终重训期间仍可能出现空闲卡。
+
+不带 `--stage` 的完整 Bash 才使用上述交错调度。3.2.3～3.2.5中的分阶段命令用于单独运行、排错或恢复，不需要在完整实验之外再全部执行一遍。直接运行历史名 `run_information_32gpu.py --stage all` 仍按 Python 阶段顺序执行；需要交错运行时使用本节 Bash。旧的 `32gpu.sh` 已转发到新的 `38gpu.sh`，当前默认同样使用38张卡。
+
+#### 3.2.3 多GPU构造隐藏向量与无损保存
+
+**（1）按回答分工，每张卡独立前向**
+
+数据构造调用 `ablation/ablation_1_tokens/1_forward_token_hidden_states.py`。每张卡放一份冻结的 Qwen3-8B，处理不同训练轨迹；一条轨迹只由一个 worker 完成，不把同一条回答重复交给全部 GPU。完整Bash中五个原始分片并发执行，分配如下：
+
+| 原始分片 | 轨迹范围 | 物理 GPU | GPU数（每卡1个副本） |
+| --- | --- | --- | --- |
+| `shard0_total40` | 1～1008 | 5～11 | 7 |
+| `shard1_total40` | 1009～2016 | 12～18 | 7 |
+| `shard2_total40` | 2017～3024 | 19～25 | 7 |
+| `shard3_total40` | 3025～4032 | 26～31 | 6 |
+| `shard4_total40` | 4033～5040 | 32～37 | 6 |
+
+这就是本阶段的数据并行：每张卡上的模型权重相同，处理的数据不同。原始分片内部再按 worker 分配行，全部完成后恢复原始行序。GPU 数量变化时，Python 会把传入的构造卡池尽量平均分给五个分片，余数从前面的分片依次分配；无需手动改33条 worker 命令。
+
+前向读取已有 `summary.jsonl` 与 `steps_labeled.jsonl`，核对题目和样本编号，优先使用已有token ID，并保留原提示词配置及步骤终点。缺少token ID时，用同一tokenizer对完整文本重新对齐，不逐个step分词后拼接。采用 BF16，关闭 KV cache、attention 输出和所有中间隐藏层输出，只取最后一层回答位置的向量。本阶段不生成新回答、不重新做 Monte Carlo 标注，也不计算用于采样的词表 logits。
+
+需要只执行构造阶段时运行：
+
+```bash
+bash internal_time_series/ablation/ablation_1_tokens/run_information_12_0.8_8192_40960_38gpu.sh --stage forward
+```
+
+单独执行 `--stage forward` 时没有同时进行的文本训练，默认可用0～37全部38张卡，五个分片分别得到8、8、8、7、7张。上表的33卡分配对应完整Bash中同时训练文本模型的情况。
+
+**（2）查看索引与压缩块**
+
+默认输出根目录如下：
+
+```text
+internal_time_series/data/train/deepscaler_phases_12_0.8_8192_token_hidden_states/Qwen3-8B/
+```
+
+各原始分片保留自己的 `manifest.json`、`samples.jsonl`、worker索引和 `.hsc` 压缩块。五个分片全部完成后，根目录生成合并后的 `manifest.json` 与 `samples.jsonl`；合并只改索引中的相对路径，不重复复制向量文件。**迁移数据时应连同子目录和压缩块一起迁移，只有根索引不足以训练。**
+
+`samples.jsonl` 每行仍对应一条完整回答，保留原样本信息、prompt/response token ID、步骤终点及稀疏标签。大向量保存在独立二进制块中，JSON里的 `hidden` 描述其dtype、token数、维度、块路径、偏移和校验值，不把每个浮点数转成JSON文本。原生BF16按字节保存，位重排和压缩可逆，不做量化、投影、池化或token丢弃。
+
+原始向量大小约为“回答token总数 × D × 2字节”，预检查会按实际token数估算。以 `D=4096`、5040条回答每条恰好8192个token为假设例子，未压缩向量约315 GiB；这不是本批数据的实测大小，实际取决于回答长度和压缩率。训练只按当前样本解压，不把全部向量装入内存。
+
+**（3）减少CPU压缩与磁盘等待**
+
+默认 `--compression balanced --compression_workers 2`，每张构造卡对应的进程使用有界的后台保存任务和压缩线程。GPU计算下一条轨迹时，CPU可以压缩并保存上一条轨迹，最多保留前后两条CPU向量。输入行按文件偏移分配，各worker只解析自己负责的记录；压缩器与文件句柄复用，完整写入一条向量后再提交该行索引。
+
+38卡完整流程初始有33个构造进程，默认最多同时使用66个块压缩线程，此外还有前向、tokenizer和I/O相关工作。CPU核数或存储带宽不足时，可以降低为 `--compression_workers 1`；CPU充足且日志确实显示保存等待时，再试更大的值。线程数越大不一定越快。`--compression smallest` 会尝试更耗时的压缩搜索，适合空间优先、能够接受更长构造时间的场景。
+
+每个worker会打印 `processing_wall_seconds`、`forward_wall_seconds`、`save_wall_seconds`、`io_wait_seconds`、新增行数和保存字节数。重点观察 `io_wait_seconds` 是否较大，并结合总处理耗时、CPU和磁盘使用率判断；后台保存与前向重叠，不能把各项耗时直接相加当成总时间。训练解压直接填入输入数组的向量区域，评测也减少完整FP32中间数组的复制。
+
+#### 3.2.4 两组token模型的并行五折训练
+
+**（1）核对与原基准一致的训练设置**
+
+| 项目 | 本次配置 |
+| --- | --- |
+| 两个训练入口 | `ablation/ablation_1_tokens/2_train_text_regress_phase_correctness_with_hybrid_loss_kfold_tp.py`、`2_train_hidden_states_regress_phase_correctness_with_hybrid_loss_kfold_tp.py`。 |
+| 小模型主干 | causal Transformer，8层、12头、维度384、前馈维度1536、dropout `0.25`。 |
+| 训练输入 | 文本读取原合并JSONL；隐藏向量读取合并后的 `samples.jsonl` 及其压缩块，训练期间不再运行Qwen。 |
+| 优化 | 学习率 `1e-6`，每折batch size `1`，weight decay `1e-3`，默认TP=1。 |
+| 损失 | `0.8 × MSE + 0.2 × ranking_loss`，排序温度 `0.2`，只在已有标签的token终点计算。 |
+| 数据划分 | 按问题分组，五折GroupKFold；测试比例、随机种子及可用的split manifest沿用基准，并核对有效轨迹数和问题组数。 |
+| 训练上限与早停 | 读取基准 `metrics.json` 中的训练上限、patience、min_delta、梯度裁剪和warmup设置。 |
+| 输入归一化 | 文本和隐藏向量用各自输入适配层的LayerNorm，不对全数据集向量做置信度通道式的标准化。 |
+| 位置与容量 | 相对响应进度，`max_len=65536`；该值是固定位置编码容量，不是把8192训练回答扩充成65536。文本容量还需覆盖prompt。 |
+
+**（2）五个折各训练一个完整模型**
+
+文本组把五个折分别放到物理GPU0～4，隐藏向量组放到5～9。每折是独立训练进程，使用自己的训练/验证问题组与随机种子。它们不交换梯度，也不共同更新一个模型；因此这是独立折之间的任务并行。每折内部仍用一张卡训练完整小Transformer，保留batch size为1的原优化行为。
+
+各折结束后按原折序汇总验证预测、最佳轮数及学习率安排，再确定最终训练轮数，在非测试数据上重新训练一个模型。文本最终重训默认用物理GPU0，隐藏向量最终重训用GPU5。评测加载训练目录根部这个最终 `best_model.pt`，不对五个fold模型做集成。
+
+单独训练一组时可使用：
+
+```bash
+# 文本输入已存在，可独立启动。
+bash internal_time_series/ablation/ablation_1_tokens/run_information_12_0.8_8192_40960_38gpu.sh --stage train --signals text --gpus 0,1,2,3,4
+
+# 隐藏向量合并完成后，在另一组卡上训练。
+bash internal_time_series/ablation/ablation_1_tokens/run_information_12_0.8_8192_40960_38gpu.sh --stage train --signals hidden_states --gpus 5,6,7,8,9
+```
+
+单独 `--stage train` 且保留两种signal时，会同时训练两组；此时隐藏向量数据必须已经构造完成。完整Bash则分别等待各组自己的输入。统一入口为每组分配五张卡，自动设置可见卡编号 `--fold_gpu_ids 0 1 2 3 4`；例如隐藏组的可见编号0实际对应物理GPU5，不要把子进程中的编号直接改成物理编号。
+
+底层两个回归入口也支持重复的 `--fold_gpu_ids`，可让多折同时放在同一张卡上，但各折的模型、优化器和激活都占显存。本节默认维持一折一卡；显存充足且确实需要腾出训练卡时，可参考 `--dry_run` 打印的完整训练命令，直接调用底层入口并改折到卡的映射。仅给统一Bash少传几张训练卡不会自动变成同卡五折。batch size为1时，也不能通过给最终重训增加很多独立模型副本，让一次更新有效使用全部38张卡。
+
+**（3）训练输出位置**
+
+两组分别保存到以下根目录下的独立模型目录：
+
+```text
+internal_time_series/results/train/ablation_1_tokens/12_0.8_8192/Qwen3-8B/
+```
+
+| 分支 | 完整模型目录名 |
+| --- | --- |
+| 文本 | `Qwen3-8B_5000_12_0.8_8192_transformer_token_text_multi_dim_causal_hybrid_a0.8_p0.2_l8_h12_d384_dffn1536_r0.25_1e-6_b1` |
+| 隐藏向量 | `Qwen3-8B_5000_12_0.8_8192_transformer_token_hidden_states_multi_dim_causal_hybrid_a0.8_p0.2_l8_h12_d384_dffn1536_r0.25_1e-6_b1` |
+
+保留根目录的 `best_model.pt`、`metrics.json`，以及各 `fold_*/` 权重、曲线和 `parallel_train.log`。诊断CSV只展开有监督的终点，模型实际输入仍是完整token序列，避免额外生成巨大的逐token表。
+
+#### 3.2.5 七个数据集的Best-of-N评测
+
+**（1）每组拆成38个单卡任务，按空闲卡调度**
+
+| 数据集 | 每组分片数 | 两组评测入口，均位于 `internal_time_series/` 下 |
+| --- | --- | --- |
+| `aime` | 2 | `ablation/ablation_1_tokens/3_best_of_n_text_tokens.py`、`3_best_of_n_hidden_states_tokens.py`。 |
+| `math` | 12 | 同上。 |
+| `gpqa_diamond` | 5 | `GPQA/baselines/run_text_transformer_bon_ablation_1_tokens.py`、`run_hidden_states_transformer_bon_ablation_1_tokens.py`。 |
+| `calendar` | 5 | `NaturalPlan/run_text_transformer_bon_ablation_1_tokens.py`、`run_hidden_states_transformer_bon_ablation_1_tokens.py`。 |
+| `meeting` | 7 | 同上。 |
+| `logical_deduction_five_objects` | 4 | `BBH/run_text_transformer_bon_ablation_1_tokens.py`、`run_hidden_states_transformer_bon_ablation_1_tokens.py`。 |
+| `causal_judgement` | 3 | 同上。 |
+
+每组38个任务，两组合计76个；一个任务负责该数据集的一段题目及其候选，每个任务只领取一张GPU，在该卡上完成需要的生成、熵计算和小模型评分。题目之间没有评分依赖，可以由不同模型副本处理，这是评测阶段的数据并行。共享卡池不足时，未启动任务排队；一个任务释放卡后，其他满足依赖的任务可以接着运行。任务只领取一张卡，不把38个分片同时塞到一张卡上。
+
+表中的数字表示题目分片数，不是完整Bash中永久绑定的数据集GPU编号。单独执行 `--stage eval` 且未设置共享协调目录时，使用原有的静态分配：按 `--gpus` 的顺序，把前2张分给aime、接着12张分给math，依此类推，再每卡运行一个分片。
+
+**（2）两组使用相同候选，隐藏向量现场计算**
+
+默认 `--cache_mode auto` 先查找原step基准的生成与熵缓存，也兼容旧的 `Qwen3-8B_deepscaler5000_...` 模型目录名。数学任务读取 `.generation_tmp.jsonl`、`.token_entropies.jsonl`；GPQA/BBH读取 `.bon_generation.jsonl`、`.bon_token_entropies.jsonl`；NaturalPlan的生成文件在 `.staging/.bon_generation.jsonl`。这些是候选与熵，不是旧PRM分数，各新模型都会重新评分。
+
+缓存不全时，文本分支按原参数补齐。对应题目分片的候选和熵缓存写完后，就通知隐藏向量分支可以使用；通知发生在文本小模型评分之前。隐藏向量评测仍需自己的模型训练完成，满足两项条件后即可启动，无需等待其他文本分片。复制时会核对候选token，遇到已有隐藏分支候选冲突会停止，避免两组实际选择的是不同回答。
+
+| 缓存选项 | 行为与比较范围 |
+| --- | --- |
+| `--cache_mode auto` | 优先复用原step候选，缺少记录时补齐。文本与隐藏向量仍共享本次候选；与旧prob比较时要核对其候选是否也一致。 |
+| `--cache_mode required` | 要求存在可复用的生成缓存；文件存在不等于全部候选记录完整，仍需检查来源及完整性。 |
+| `--cache_mode off` | 不导入原step候选，文本分支重新准备本次候选，隐藏向量分支共享；不会因此自动更新旧prob结果。 |
+
+文本模型评分只需词嵌入表和小Transformer；如果没有熵缓存，为保留原phase算法仍需计算熵。隐藏向量模型则在当前GPU上用同一Qwen模型对候选做前向，得到向量、评分后释放，不保存评测隐藏向量文件。缺少熵时，熵提取与最后一层表示提取可能各有一次前向，不能把“复用候选”理解成无需任何大模型计算。
+
+**（3）公共评测参数与单独执行命令**
+
+| 参数 | 本次配置 |
+| --- | --- |
+| 生成与表示模型 | Qwen3-8B，thinking开启；权重、tokenizer、表示dtype及提取定义与训练一致。 |
+| phase | `phase_partition_algorithm=original`、`num_segments=12`、`entropy_threshold=0.8`。 |
+| 评测长度 | `max_tokens=40960`、`max_model_len=40960`；文本小模型的位置容量为65536，另外覆盖prompt。 |
+| 候选与N值 | 每题8个候选，比较 `N=1、2、4、8`，`n_trials=1`、评测种子42。 |
+| 取分与合分 | 读取原phase终点对应的token分数，沿用 `product`、`min`、`mean`、`last`。 |
+| 小模型评分 | `scoring_batch_size=1`；隐藏向量现场提取窗口默认1，避免同时常驻多条长回答向量。 |
+| 并行与判题 | 每个评测分片TP=1，保留原数据集的判题、候选抽样和结果格式。 |
+
+只评测某一组时使用下列命令，需要所选分支的最终 `best_model.pt`、`metrics.json` 及一致的源模型资产。隐藏向量评测现场前向，不读取训练用的隐藏向量压缩块；单独评测隐藏组时，可以复用此前文本评测留下的同布局候选，也可按缓存策略读取原基准候选。
+
+```bash
+bash internal_time_series/ablation/ablation_1_tokens/run_information_12_0.8_8192_40960_38gpu.sh --stage eval --signals text
+bash internal_time_series/ablation/ablation_1_tokens/run_information_12_0.8_8192_40960_38gpu.sh --stage eval --signals hidden_states
+```
+
+这些单独命令默认都可用0～37，不应在两个终端用同一批卡直接同时启动。需要自动共享卡和交错执行时，使用3.2.2的完整Bash。全部分片完成后，程序恢复全局题目编号、合并候选输出，再由原评测程序重新计算完整数据集指标，不对各分片准确率简单取平均。
+
+#### 3.2.6 GPU数量变化时怎样调整并行与减少等待
+
+**（1）先确定可用卡池，再确定七个任务的分片数**
+
+`--gpus` 使用逗号分隔的物理GPU编号，编号可以不连续，但不能重复。完整双流程需要至少10张卡：列表前5张训练文本，剩余卡构造隐藏向量，列表第6～10张在构造完成后训练隐藏向量模型。两个训练组各保持五张卡，新增GPU优先增加构造与评测的数据并行副本。
+
+`--eval_gpu_counts` 按 `aime、math、gpqa_diamond、calendar、meeting、logical_deduction_five_objects、causal_judgement` 的顺序给出七个正整数，**其和必须等于 `--gpus` 的卡数**。下面是可以直接使用的分配起点，之后可根据各任务实际耗时调整；分片数不等于已经测得的最优负载比例。
+
+| 本次可用卡数 | 文本训练 | 同时构造隐藏向量 | 隐藏向量训练 | `--eval_gpu_counts` |
+| --- | --- | --- | --- | --- |
+| 38 | 前5张 | 其余33张 | 第6～10张 | `2,12,5,5,7,4,3` |
+| 32 | 前5张 | 其余27张 | 第6～10张 | `2,10,4,4,6,3,3` |
+| 24 | 前5张 | 其余19张 | 第6～10张 | `2,7,3,3,4,3,2` |
+| 16 | 前5张 | 其余11张 | 第6～10张 | `1,5,2,2,3,2,1` |
+| 10 | 前5张 | 其余5张 | 第6～10张 | `1,3,1,1,2,1,1` |
+
+例如只有0～23可用时，从命令行覆盖即可，预览与正式运行使用同一组参数：
+
+```bash
+bash internal_time_series/ablation/ablation_1_tokens/run_information_12_0.8_8192_40960_38gpu.sh --gpus "$(seq -s, 0 23)" --eval_gpu_counts 2,7,3,3,4,3,2 --dry_run
+bash internal_time_series/ablation/ablation_1_tokens/run_information_12_0.8_8192_40960_38gpu.sh --gpus "$(seq -s, 0 23)" --eval_gpu_counts 2,7,3,3,4,3,2
+```
+
+若可用卡为0～7和16～23，共16张，填写 `--gpus 0,1,2,3,4,5,6,7,16,17,18,19,20,21,22,23 --eval_gpu_counts 1,5,2,2,3,2,1`。此时文本用0～4，构造用5～7及16～23，隐藏向量训练用5、6、7、16、17。需要让其他卡承担文本训练时，改变列表顺序即可；例如把20～24放在最前面，并保证整个列表仍无重复。子进程可见编号由程序自动转换。
+
+不足10张卡时，完整Bash会回退到Python的阶段顺序，不再按上面的两条流程交错运行。此时应按可用卡数单独安排构造、训练与评测；统一训练入口仍要求至少五张不同的卡，七任务完整评测也要求七个正的分片数。同卡五折属于底层训练入口的能力，需按3.2.4显式配置。
+
+**（2）希望直接在Bash里维护配置时，修改这一处**
+
+打开 `internal_time_series/ablation/ablation_1_tokens/run_information_12_0.8_8192_40960_38gpu.sh`，将开头现有的 `ARGS=("$@")` 一行替换为下面三行。其余调度代码保留：
+
+```bash
+GPU_IDS="$(seq -s, 0 37)"
+EVAL_GPU_COUNTS="2,12,5,5,7,4,3"
+ARGS=(--gpus "$GPU_IDS" --eval_gpu_counts "$EVAL_GPU_COUNTS" "$@")
+```
+
+之后按当时可用情况修改 `GPU_IDS` 与 `EVAL_GPU_COUNTS`，例如24卡改为 `0～23` 和 `2,7,3,3,4,3,2`。`"$@"` 保留在最后，使临时命令行参数仍可覆盖Bash默认值。这些配置会一起进入预览、预检查、两个后台流程和评测，不要只改中途的 `ALL_GPUS` 或某一个子命令，否则预检查与实际分配可能不一致。
+
+脚本根据这份列表生成 `TEXT_GPUS`、`FORWARD_GPUS`、`HIDDEN_GPUS`，并用 `ALL_GPUS` 作为两组评测的共享池。调卡前先确认目标GPU确实空闲；运行中可以在另一个终端查看 `watch -n 5 nvidia-smi` 及两条总日志，判断是仍有工作排队、等待隐藏训练预留卡，还是所有可运行任务已启动。
+
+修改Bash不会改变已经运行的进程。需要改变当前运行的卡池时，先中断本次完整Bash，确认其子进程退出，再按新配置启动。构造可沿用已有分区继续处理，已完成训练结果可复用；未完成训练与评测分片的恢复限制见3.2.7。评测尚未开始时，调整七项分片数最方便；已开始后改变题目分片布局，应使用新的 `--eval_root`。
+
+**（3）数据并行优先，只有单卡确实放不下时才拆模型**
+
+多张卡各放一份完整模型、分别处理不同回答，称为数据并行（DP）；多张卡共同承担一个模型的计算，称为模型并行，其中按张量拆分计算的是张量并行（TP）。本节默认构造和评测都采用单卡副本，`TP=1`；五折训练采用五个独立单卡任务。GPU增多时，优先分配更多不同轨迹、题目或独立训练任务，不为“用满卡”提高TP。
+
+发生显存不足（OOM）时，先根据失败日志确定是Qwen前向、候选生成、隐藏向量现场提取还是小Transformer训练/评分。确认没有无关进程占卡，保持训练batch size和评分batch size为1，降低需要的生成候选批量或使用已有完整候选缓存。不要通过截断回答、丢token、改变监督点或减小主干，悄悄改变这次消融的实验条件。单条完整轨迹在一张卡上仍放不下时，再考虑让两张或更多卡共同承担该模型。
+
+| OOM所在环节 | 现有底层能力与需要注意的边界 |
+| --- | --- |
+| 提前构造隐藏向量 | 底层forward支持多卡可见组，例如 `--gpus "0,1;2,3" --tensor_parallel_size 2`。每组处理不同轨迹；组内的隐藏提取器实际通过 `device_map="auto"` 按层自动放置权重，属于模型分片，不能仅凭参数名称为严格的张量并行。 |
+| 小Transformer训练 | 两个底层回归入口保留 `--gpu_groups "0,1;2,3" --tensor_parallel_size 2`。但 `--fold_gpu_ids` 的并行折worker固定单卡；需要每折TP时，应移除该折并行选项，按原训练器的分组/TP流程运行，重新安排训练卡和作业依赖。 |
+| 候选生成或在线评分 | 原评测底层有自己的GPU分组及生成/评分设备配置，需要针对实际OOM环节调整。当前统一分片启动器会给每个任务只暴露一张卡，不会因传入总卡数增加而自动把一个任务变成多卡。 |
+
+统一Bash/Python入口目前没有通用的 `--tensor_parallel_size` 覆盖项，也不会在OOM后自动重试TP。需要上述特殊安排时，以 `--dry_run` 输出的底层命令为起点，单独运行对应已有Python入口，并把同组卡从其他工作的卡池中排除。这里说明的是现有能力与调整位置，不表示默认38卡脚本已经自动支持任意DP/TP混合调度。
+
+#### 3.2.7 结果查看、运行日志与中断恢复
+
+**（1）查看七任务结果与三类信息的汇总**
+
+每组七个数据集的评测结果保存在以下目录，`{模型名}` 使用3.2.4列出的文本或隐藏向量完整目录名：
+
+```text
+internal_time_series/results/eval/ablation_1_tokens/Qwen3-8B/{数据集}_12_0.8/{模型名}/
+```
+
+目录内保留各任务原生的 `summary.jsonl`、`steps.jsonl`、`metrics.csv` 和逐N明细，单卡题目分片在 `.parts/partXX/` 下。结果包含候选文本、步骤与评分，不额外输出全部token的隐藏向量或大评分矩阵。
+
+文本、隐藏向量和已存在的3.1 token prob结果汇总到：
+
+```text
+internal_time_series/results/eval/ablation_1_tokens/Qwen3-8B/information_12_0.8_comparison/comparison.csv
+```
+
+汇总保留原指标列，并增加数据集、signal与指标来源文件。prob来源固定为3.1默认的 `results/eval/ablation_2/Qwen3-8B/`；若该位置没有结果，不会补造一组prob观测。本表不自动计算显著性，也不自动判定哪种信号更好。比较准确率时应对齐同一数据集、N值、合分方式和候选集合；若文本分支补生成过候选，应结合 `candidate_cache_sources.json` 核对其与旧prob结果的可比范围。
+
+需要单独刷新汇总时运行：
+
+```bash
+bash internal_time_series/ablation/ablation_1_tokens/run_information_12_0.8_8192_40960_38gpu.sh --stage report
+```
+
+**（2）按日志定位等待与失败原因**
+
+| 日志位置，相对于 `internal_time_series/` | 内容 |
+| --- | --- |
+| `results/eval/logs/ablation_1_tokens_pipeline/{时间与进程号}/text_pipeline.log` | 文本训练、文本评测的阶段日志及实际GPU领取记录。 |
+| 同目录的 `hidden_pipeline.log` | 隐藏向量构造、训练、评测的阶段日志。 |
+| `results/eval/logs/ablation_1_tokens_information_32gpu/{时间与进程号}/` | 每个Python阶段的详细作业日志，包括 `forward_shard*.log`、`train_text.log`、`train_hidden_states.log`、各评测分片日志及候选来源记录；不同阶段会创建各自目录。 |
+| 各模型训练目录中的 `fold_*/parallel_train.log` | 每折实际设备、训练曲线、早停与失败信息。 |
+
+`32gpu` 是Python模块和详细日志路径保留的历史名称，实际卡数以启动参数和日志为准。任一后台流程失败，完整Bash会中止另一条流程；Python阶段进程负责清理自己的工作进程并释放锁。中断后先查看失败分片的日志，再恢复，避免反复启动同一个OOM配置。
+
+**（3）恢复时保持数据身份和评测布局一致**
+
+| 中断位置或调整内容 | 恢复方式 |
+| --- | --- |
+| 隐藏向量构造中断 | 重跑同一完整Bash或 `--stage forward`。已提交样本保留，恢复时继续原worker分区；即使可用GPU数变化，也可以用新卡池调度剩余分区。完整 `samples.jsonl` 存在的分片会跳过。 |
+| 某组模型已完成最终训练 | 入口核对 `metrics.json`、配置及根checkpoint后跳过该组训练；原模型资产仍需可访问。 |
+| 交叉验证或最终重训未完成 | 当前文本/隐藏向量组在缺少最终 `metrics.json` 时，会重新执行该组交叉验证与最终重训；不承诺从某折的中间epoch继续。 |
+| 相同评测分片布局中断 | 重跑原配置，沿用原入口resume和已完成候选。实际物理卡编号可以变化，题目范围、模型和评测参数应保持一致。 |
+| 从旧32卡布局改为38卡，或修改七项评测分片数 | 训练数据与已完成模型可继续使用；为新评测指定新的 `--eval_root`，保留旧 `.parts`，避免将不同题目范围的同名分片混用。 |
+| 更换轨迹、tokenizer、特征模型或训练设置 | 使用与新配置对应的数据、训练和评测目录；程序的一致性检查报错时，先核对差异，不直接删除校验记录继续写旧结果。 |
+
+只改变CPU压缩线程数或可用卡池，不改变隐藏向量的计算定义。默认按块校验原生向量字节，旧格式数据仍可读取；训练源数据、问题分组及监督端点也保持一致。本节本地检查验证了参数解析、GPU计划、两条Bash依赖、候选共享和无损存取，未完成目标服务器上8192/40960长度的38卡实测。实际速度、CPU等待、内存/显存、压缩率与准确率差异，以正式运行日志和结果为准。
+
+> **实验运行顺序到此结束。以下内容用于按需理解、修改或恢复命令，不是需要接着执行的任务。**
 
 ## 4 构造训练数据代码的参数说明
 

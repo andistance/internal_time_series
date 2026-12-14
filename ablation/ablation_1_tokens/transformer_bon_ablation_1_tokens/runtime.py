@@ -36,7 +36,7 @@ class FeatureProvider:
         if expected and str(hidden.dtype).split(".")[-1] != expected:
             raise ValueError("Live hidden dtype differs from native training extraction dtype")
         result = np.empty((len(rids),self.config["hidden_dim"]+1),dtype=np.float32)
-        result[:,:-1] = hidden.float().numpy()
+        torch.from_numpy(result[:, :-1]).copy_(hidden)
         scale=len(rids) if self.config.get("position_mode","relative")=="relative" else 8192
         result[:,-1] = np.clip(np.arange(1,len(rids)+1)/scale,0.,1.)
         del hidden

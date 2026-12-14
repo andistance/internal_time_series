@@ -69,7 +69,7 @@ class LazyDataset(torch.utils.data.Dataset):
         return result
 
 
-def initialize(g, task, signal):
+def initialize(g, task, signal, *, parallel_folds=False, representation_options=None):
     source_path = ROOT / "scripts" / SOURCES[task]
     text = source_path.read_text(encoding="utf-8").replace("enumerate(step_meta):", "step_meta.labeled_items():")
     tree = ast.parse(text, filename=str(source_path))
@@ -83,7 +83,7 @@ def initialize(g, task, signal):
             node.value = ast.List(elts=[ast.Constant("content"), ast.Constant("normalized_position")], ctx=ast.Load())
     ast.fix_missing_locations(tree)
     exec(compile(tree, str(source_path), "exec"), g)
-    adapter, options = {}, {}
+    adapter, options = {}, dict(representation_options or {})
 
     def read_jsonl(default_path):
         samples, occurrences = [], collections.defaultdict(int)
@@ -235,6 +235,13 @@ def initialize(g, task, signal):
         parser.add_argument("--prompt_format",choices=("qwen","plain"),default="qwen")
         from ablation.ablation_2.signals import reference
         parser.add_argument("--enable_thinking",type=reference().parse_bool,default=True)
+        if parallel_folds:
+            parser.add_argument(
+                "--fold_gpu_ids", type=int, nargs="+", default=None,
+                help="Run one process per CV fold on these visible CUDA GPU IDs, in fold order. "
+                     "Repeated IDs run folds concurrently on the same GPU, e.g. 0 0 1 1 1. "
+                     "Omit for sequential folds. Existing gpu_groups/TP settings govern final refit.",
+            )
         if "--help" in sys.argv or "-h" in sys.argv:
             parser.print_help()
             original_main()
@@ -244,6 +251,9 @@ def initialize(g, task, signal):
             embedding_path=str(Path(extra.embedding_path).resolve()) if extra.embedding_path else None,
             embedding_residency=extra.embedding_residency,dtype=extra.representation_dtype,
             trust_remote_code=extra.representation_trust_remote_code,prompt_format=extra.prompt_format,enable_thinking=extra.enable_thinking)
+        if parallel_folds and extra.fold_gpu_ids is not None:
+            from .parallel_cv import install
+            install(g, extra.fold_gpu_ids, signal, options)
         sys.argv=[sys.argv[0],*remaining]
         if not any(a=="--max_len" or a.startswith("--max_len=") for a in remaining):
             sys.argv += ["--max_len","65536"]
