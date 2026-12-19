@@ -841,6 +841,77 @@ internal_time_series/results/eval/best_of_n_prms/Qwen3-8B/{数据集名}_12_0.8/
 
 各数据集的日志保存在 `internal_time_series/results/eval/logs/{Bash文件名去掉.sh}/{时间戳与进程号}/{数据集名}.log`。任务失败时，Bash 会输出对应日志位置并返回非零退出码；修复后重跑该 Bash 即可复用已有缓存继续评测。
 
+#### 1.4.4 12_0.8划分的跨模型Best-of-N评测
+
+本节固定使用 1.4.2 第一组原始配置训练出的 Transformer 评分模型，将生成回答的模型分别换成 `DeepSeek-R1-Distill-Qwen-1.5B` 和 `DeepSeek-R1-Distill-Qwen-7B`，重新完成 1.4.3 中选定的 7 个数据集的 Best-of-N 评测。这样可以观察：在 Qwen3-8B 轨迹上训练的评分模型，能否用于选择两个 DeepSeek 模型生成的回答。
+
+两组评测共用同一个 checkpoint 和训练时的特征归一化信息。训练数据仍是 1.4.1 构造的 5040 条 `12_0.8_8192` 轨迹；本节只更换生成模型，直接加载已训练好的评分模型。评测使用 `original` 划分，目标 phase 数为 `12`，熵阈值为 `0.8`，生成长度和上下文长度上限均为 `40960`，比较 `N=1、2、4、8` 的效果。
+
+下面在 Linux 服务器上使用 1.1 中的 Python 环境，命令仍在 `internal_time_series` 仓库的上一级目录运行。
+
+**（1）准备代码、生成模型和同一个Transformer checkpoint**
+
+先更新代码，以同步本节的 Bash 和各数据集评测入口：
+
+```bash
+git -C internal_time_series pull --ff-only origin main
+```
+
+本节依赖的七份评测题库、BBH 任务提示词、通用评测入口和共享模块均随代码提供。已有 Python 环境还需安装数学判题使用的依赖；新建环境按 1.1 安装最新 `requirements.txt` 即可：
+
+```bash
+python -m pip install pylatexenc==2.10
+```
+
+确认下面两个本地目录分别保存对应的完整生成模型，或者修改 Bash 开头的 `DS_1_5B_MODEL_PATH` 和 `DS_7B_MODEL_PATH`：
+
+```text
+/mnt/wangchenglong/models/DeepSeek-R1-Distill-Qwen-1.5B
+/mnt/wangchenglong/models/DeepSeek-R1-Distill-Qwen-7B
+```
+
+确认下面的训练目录中已有 `best_model.pt` 和 `metrics.json`：
+
+```text
+internal_time_series/results/train/phase_predict/12_0.8_8192/Qwen3-8B/Qwen3-8B_5000_12_0.8_8192_transformer_prob_multi_dim_causal_hybrid_a0.8_p0.2_l8_h12_d384_dffn1536_r0.25_1e-6_b1/
+```
+
+这对应 1.4.2 的原始配置：8 层、12 个注意力头、模型维度 384、前馈层维度 1536、dropout 为 0.25、学习率为 `1e-6`、batch size 为 1。若要改用另一组已训练模型，修改 Bash 开头的 `TRANSFORMER_DIR`，两组生成模型仍会共用该目录下的 checkpoint 和训练指标，结果目录的最后一级也会随之改变。
+
+本次由两个 DeepSeek 模型分别重新生成候选回答，并计算各自的 token 置信度、熵和 phase 划分，直接运行下面的评测脚本即可。
+
+**（2）检查GPU分配和评测入口**
+
+两组生成模型同时评测，GPU 分配如下。每组内部按数据集顺序运行，当前数据集完成后才启动下一个数据集。
+
+| 生成模型 | 结果目录别名 | 物理 GPU 编号 | 每个数据集的生成并行方式 |
+| --- | --- | --- | --- |
+| `DeepSeek-R1-Distill-Qwen-1.5B` | `DS-1.5B` | `0`～`15` | TP=1，DP=16，每张卡一个模型副本 |
+| `DeepSeek-R1-Distill-Qwen-7B` | `DS-7B` | `16`～`31` | TP=1，DP=16，每张卡一个模型副本 |
+
+两组的评测顺序均为：AIME、MATH、GPQA Diamond、calendar、meeting、logical_deduction_five_objects、causal_judgement，共 7 个数据集。启动前确认 GPU `0`～`31` 均可供本次任务使用。
+
+Bash 已按 DeepSeek 的入口方式配置：AIME 和 MATH 使用不带 `_qwen` 后缀的 `3_best_of_n_via_phases_scores.py`；GPQA 和 BBH 设置 `--bon_chat_template deepseek_r1_distill_qwen`；NaturalPlan 设置 `--qwen3_model false`。这些入口使用各自支持的 DeepSeek 或通用提示词方式。
+
+**（3）开始评测并查看结果**
+
+运行这一条命令，同时启动两组生成模型的评测：
+
+```bash
+bash internal_time_series/scripts/bash/test_transformer_best_of_n_Qwen3-8B_deepscaler5000_12_0.8_40960_cross_model_deepseek.sh
+```
+
+两组结果分别保存在下面目录中的 `metrics.json`，候选回答和本次新计算的中间结果也保存在各自的评测目录中：
+
+```text
+internal_time_series/results/eval/best_of_n_prms/DS-1.5B/{数据集名}_12_0.8/{对应训练目录名}/metrics.json
+internal_time_series/results/eval/best_of_n_prms/DS-7B/{数据集名}_12_0.8/{对应训练目录名}/metrics.json
+```
+
+默认的 `{对应训练目录名}` 为上面列出的 `Qwen3-8B_5000_12_0.8_8192_transformer_..._r0.25_1e-6_b1`。它记录评分模型的训练来源；路径中的 `DS-1.5B` 或 `DS-7B` 则记录本次实际生成回答的模型。
+
+日志保存在 `internal_time_series/results/eval/logs/{Bash文件名去掉.sh}/{时间戳与进程号}/{DS-1.5B或DS-7B}/{数据集名}.log`。脚本已启用 `--resume` 或 `--bon_resume`：首次在新的 DeepSeek 结果目录中从头生成；中断后重跑同一条 Bash，则继续本次实验已完成的部分。某个数据集报错后，对应生成模型停止后续数据集，另一组继续运行，Bash 最终返回非零退出码并输出日志位置。
+
 ### 1.5 使用ReProbe UHead进行phase级Best-of-N评测
 
 本节使用 ReProbe 的 UHead 对已有 Qwen3-8B rollout 做 teacher-forcing Forward，为每个 step 计算不确定性分数，再只取 `phase_frontier == 2` 的 step 作为各 phase 的得分，分别使用 `product`、`min`、`mean`、`last` 聚合后进行 `N=1、2、4、8` 的 Best-of-N 评测。AIME 和 MATH 不在本次任务中下载或评测；下面只处理 `calendar`、`causal_judgement`、`gpqa_diamond`、`livecodebench_v6`、`logical_deduction_five_objects`、`meeting` 六个数据集。所有命令都在 `internal_time_series` 仓库的上一级目录运行。
