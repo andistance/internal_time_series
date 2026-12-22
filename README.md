@@ -901,16 +901,286 @@ Bash 已按 DeepSeek 的入口方式配置：AIME 和 MATH 使用不带 `_qwen` 
 bash internal_time_series/scripts/bash/test_transformer_best_of_n_Qwen3-8B_deepscaler5000_12_0.8_40960_cross_model_deepseek.sh
 ```
 
-两组结果分别保存在下面目录中的 `metrics.json`，候选回答和本次新计算的中间结果也保存在各自的评测目录中：
+两组结果分别保存在下面目录中的 `metrics.csv`，候选回答和本次新计算的中间结果也保存在各自的评测目录中。GPQA 和 BBH 还会产生 `metrics.json`：
 
 ```text
-internal_time_series/results/eval/best_of_n_prms/DS-1.5B/{数据集名}_12_0.8/{对应训练目录名}/metrics.json
-internal_time_series/results/eval/best_of_n_prms/DS-7B/{数据集名}_12_0.8/{对应训练目录名}/metrics.json
+internal_time_series/results/eval/best_of_n_prms/DS-1.5B/{数据集名}_12_0.8/{对应训练目录名}/metrics.csv
+internal_time_series/results/eval/best_of_n_prms/DS-7B/{数据集名}_12_0.8/{对应训练目录名}/metrics.csv
 ```
 
 默认的 `{对应训练目录名}` 为上面列出的 `Qwen3-8B_5000_12_0.8_8192_transformer_..._r0.25_1e-6_b1`。它记录评分模型的训练来源；路径中的 `DS-1.5B` 或 `DS-7B` 则记录本次实际生成回答的模型。
 
 日志保存在 `internal_time_series/results/eval/logs/{Bash文件名去掉.sh}/{时间戳与进程号}/{DS-1.5B或DS-7B}/{数据集名}.log`。脚本已启用 `--resume` 或 `--bon_resume`：首次在新的 DeepSeek 结果目录中从头生成；中断后重跑同一条 Bash，则继续本次实验已完成的部分。某个数据集报错后，对应生成模型停止后续数据集，另一组继续运行，Bash 最终返回非零退出码并输出日志位置。
+
+#### 1.4.4-新增 DS-7B生成结果上的六个PRM Baseline Best-of-N评测
+
+1.4.4 已经用固定的 Transformer 评分模型评测了两个 DeepSeek 生成模型。本节补充六个 PRM baseline，范围限定为 `DeepSeek-R1-Distill-Qwen-7B` 生成的七个任务：AIME、MATH、GPQA Diamond、calendar、meeting、logical_deduction_five_objects、causal_judgement。六个 PRM 和已有 Transformer 使用同一批 DS-7B 候选回答，比较谁更容易选出正确回答。
+
+划分配置沿用 1.4.4：使用 `original` 算法，目标 phase 数为 `12`，熵阈值为 `0.8`，候选回答的生成长度和上下文长度上限均为 `40960`。每题已有 8 份候选，本节比较 `N=1、2、4、8` 的 Best-of-N 正确率，分别保留阶段分数相乘、最低分、平均分及最后一个阶段分数四种汇总方式，即 `product、min、mean、last`。六个 PRM、七个任务共 **42 组新增评测**。
+
+下面在 Linux 服务器上使用 1.1 中的 Python 环境，命令仍在 `internal_time_series` 仓库的上一级目录运行。
+
+**（1）准备代码和六个PRM模型**
+
+新增入口及其共享配置、缓存检查代码为：
+
+```text
+internal_time_series/scripts/bash/run_ds7b_prm_baselines_12_0.8_40960.sh
+internal_time_series/scripts/run_ds7b_prm_baselines.py
+internal_time_series/scripts/run_phase_count_ablation.py
+```
+
+部署时需要同步这三个文件，以及原有的六份数学 PRM 评测 Python、GPQA/BBH 的 `run_prm_bon.py`、NaturalPlan 评测入口和 `scripts/transformer_bon` 共享模块。已有环境应安装数学判题依赖 `pylatexenc==2.10`。
+
+模型默认从 `/mnt/wangchenglong/models` 读取。先按 1.2.1 准备下面六个 PRM 及 VersaPRM 的基座模型，并保留 1.4.4 使用的 DS-7B 模型目录：
+
+| PRM baseline | 本地模型文件夹 | 结果文件夹 |
+| --- | --- | --- |
+| Qwen2.5-Math-PRM | `Qwen2.5-Math-PRM-7B` | `Qwen2.5-Math-PRM-7B_phases` |
+| FoVer | `Qwen-2.5-7B-FoVer-PRM-2026` | `Qwen-2.5-7B-FoVer-PRM-2026_phases` |
+| VersaPRM | `VersaPRM` | `VersaPRM_phases` |
+| RLHFlow Deepseek | `RLHFlow-PRM-Deepseek-8B` | `RLHFlow-PRM-Deepseek-8B_phases` |
+| RLHFlow Mistral | `RLHFlow-PRM-Mistral-8B` | `RLHFlow-PRM-Mistral-8B_phases` |
+| Math-Shepherd | `math-shepherd-mistral-7b-prm` | `Math-Shepherd-PRM-7B_phases` |
+
+`VersaPRM/adapter_config.json` 中的 `base_model_name_or_path` 应指向本机 `Llama-PRM800K` 目录。DS-7B 默认路径仍为 `/mnt/wangchenglong/models/DeepSeek-R1-Distill-Qwen-7B`，用于读取 tokenizer 和已有熵缓存对应的模型信息。本节直接加载 PRM 权重评分，已有 Transformer 的训练 checkpoint 不会被重新加载。
+
+**（2）检查1.4.4已经生成的DS-7B中间结果**
+
+先确认 1.4.4 中 DS-7B 对应的七个任务已经完成。默认从下面七个目录读取文件：
+
+```text
+internal_time_series/results/eval/best_of_n_prms/DS-7B/{数据集名}_12_0.8/Qwen3-8B_5000_12_0.8_8192_transformer_prob_multi_dim_causal_hybrid_a0.8_p0.2_l8_h12_d384_dffn1536_r0.25_1e-6_b1/
+```
+
+文件夹最后一级表示 Transformer 的训练来源；路径中的 `DS-7B` 表示这些回答实际由 DS-7B 生成。所需文件如下，共 **14 个输入文件**：
+
+| 数据集名 | 源目录中需要的文件 | 使用方式 |
+| --- | --- | --- |
+| `aime`、`math` | `summary.jsonl`、`steps.jsonl` | 六个数学 PRM 直接读取已有候选回答、正确性标签和 phase 范围，分别重新打分。 |
+| `gpqa_diamond`、`logical_deduction_five_objects`、`causal_judgement` | `.bon_generation.jsonl`、`.bon_token_entropies.jsonl` | 复制到各 PRM 目录，继续使用相同候选和熵，以 `12_0.8` 构造 phase 并评分。 |
+| `calendar`、`meeting` | `.staging/.bon_generation.jsonl`、`.bon_token_entropies.jsonl` | 保留 NaturalPlan 的相对路径，复制到各 PRM 目录后继续评测。 |
+
+除此之外，最后的对比表还会读取七个源目录中的 `metrics.csv`，作为 1.4.4 已有的 Transformer 结果。AIME 和 MATH 读取 `summary.jsonl` 时使用其中的回答、判题结果及阶段范围，PRM 分数由本次重新计算。
+
+先运行检查：
+
+```bash
+bash internal_time_series/scripts/bash/run_ds7b_prm_baselines_12_0.8_40960.sh --stage check
+```
+
+检查要求每题 8 份候选完整，并核对题目、标准答案、候选编号、生成 token 与熵之间的对应关系。AIME、MATH 会额外检查 `summary.jsonl` 和 `steps.jsonl` 是否成对完整，是否具有有效的 phase 范围和判题结果。若文件缺失或原评测尚未完成，应先完成 1.4.4 的 DS-7B 部分，再继续本节。当前本地工作区没有这七组 DS-7B 结果，实际输入完整性需在保存结果的服务器上检查。
+
+若 1.4.4 当时改用了其他训练模型文件夹名，通过 `--source-folder` 指定实际文件夹名；如果整个结果根目录被移动，通过 `--source-root` 指向移动后的 `DS-7B` 目录。两个参数都应对应 DS-7B 的结果。
+
+**（3）准备各PRM目录并检查GPU分配**
+
+检查通过后，运行：
+
+```bash
+bash internal_time_series/scripts/bash/run_ds7b_prm_baselines_12_0.8_40960.sh --stage prepare
+```
+
+默认在原来七个 `{数据集名}_12_0.8` 目录下创建六个 PRM 结果文件夹，共 42 个。AIME 和 MATH 的六个 PRM 直接读取同一份源文件；其余五个任务共向 30 个 PRM 文件夹分发 60 个生成、熵缓存文件。复制采用独立副本，启动前会核对磁盘容量和目标目录来源。已有的 Transformer 目录保留其原有结果。
+
+本节默认使用物理 GPU `0`～`31`，按七个任务的顺序运行；每个任务依次运行上表中的六个 PRM，当前评测结束后才启动下一个评测。TP 数保持原设置：AIME、MATH、GPQA Diamond、calendar 和 meeting 的 PRM 使用 TP=2、DP=16；两个 BBH 任务使用 TP=1、DP=32。用于读取缓存和构造 phase 的生成侧参数保持 TP=1，DP 增加为 32。本节与 1.4.5 使用同一批 32 张卡，两节应顺序运行。
+
+PRM 评分批大小默认为 1，可按显存调整。PRM 输入长度上限沿用原流程的 `500000`，回答长度上限仍为 `40960`；模型的实际长度支持和显存需求需要在目标服务器验证。运行前确认所选 GPU 空闲，尤其避免与仍在运行的 1.4.4 DS-7B 任务使用同一批卡。
+
+**（4）启动仅DS-7B的六个PRM评测**
+
+先打印全部 42 条评测命令，查看模型路径、DeepSeek 入口参数和结果目录：
+
+```bash
+bash internal_time_series/scripts/bash/run_ds7b_prm_baselines_12_0.8_40960.sh --dry-run
+```
+
+确认后运行完整评测，命令会自动执行检查和缓存准备：
+
+```bash
+bash internal_time_series/scripts/bash/run_ds7b_prm_baselines_12_0.8_40960.sh
+```
+
+GPQA 和 BBH 使用 `--bon_chat_template deepseek_r1_distill_qwen`，NaturalPlan 使用 `--qwen3_model false`；相关入口的共享 runtime 显式指向不带 `_qwen` 后缀的 `3_best_of_n_via_phases_scores.py`。AIME 和 MATH 使用原有六份 PRM 评分程序，直接读取 DS-7B 的数学回答。所有 PRM 均配置各自对应的权重和阶段标记。
+
+若模型目录不同，可在同一条命令后修改路径，并显式保留 GPU `0`～`31` 的配置，例如：
+
+```bash
+bash internal_time_series/scripts/bash/run_ds7b_prm_baselines_12_0.8_40960.sh --models-root /srv/models --gpus 0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25,26,27,28,29,30,31 --prm-tp 2
+```
+
+其他常用参数包括 `--model-path` 指定 DS-7B 模型路径、`--prm-batch-size` 调整评分批大小、`--output-root` 为六个 PRM 选择独立的新结果根目录。只评测某个任务时，可以添加 `--tasks aime` 等参数。
+
+**（5）查看PRM结果、与已有Transformer对比及中断恢复**
+
+每组 PRM 结果保存在：
+
+```text
+internal_time_series/results/eval/best_of_n_prms/DS-7B/{数据集名}_12_0.8/{PRM结果文件夹}/metrics.csv
+```
+
+GPQA 和 BBH 还会产生 `metrics.json`；统一汇总读取 `metrics.csv`。全部评测完成后，脚本自动写入以下汇总文件：
+
+```text
+internal_time_series/results/eval/best_of_n_prms/DS-7B/ds7b_prm_baselines_summary/ds7b_prm_best_of_n.csv
+internal_time_series/results/eval/best_of_n_prms/DS-7B/ds7b_prm_baselines_summary/ds7b_transformer_vs_prms.csv
+internal_time_series/results/eval/best_of_n_prms/DS-7B/ds7b_prm_baselines_summary/status.json
+```
+
+第一份表只包含本次六个 PRM，第二份表将它们与 1.4.4 已有 Transformer 的 DS-7B 结果放在一起，逐项记录任务、评分模型、N、阶段分数汇总方式和正确率。完整时分别为 672 行和 784 行结果。缺失或不完整的指标会在 `status.json` 中列出，命令返回非零退出码，缺失项不按零分计算。需要单独更新汇总时运行：
+
+```bash
+bash internal_time_series/scripts/bash/run_ds7b_prm_baselines_12_0.8_40960.sh --stage summarize
+```
+
+日志位于 `internal_time_series/results/eval/logs/ds7b_prm_baselines/{时间戳与进程号}/{数据集名}/{PRM结果文件夹}.log`。任一任务报错后会停止后续评测并输出日志位置。修复后重跑原命令，已有 PRM 入口会通过 `--resume` 或 `--bon_resume` 继续本次实验。重复准备会保留兼容的已有缓存；改变候选来源或模型路径时，使用新的 `--output-root`，避免混用旧评分结果。
+
+#### 1.4.5 40960长度下的phase阶段数消融与Best-of-N评测
+
+本节固定使用 1.4.2 第一组原始配置的 Transformer，比较它和六个 PRM baseline 在不同 phase 阶段数下选择回答的效果。评分模型仍由 Qwen3-8B 生成、按 `12_0.8_8192` 划分并标注的 5040 条轨迹训练得到，本节直接加载训练结果。评测回答仍是 Qwen3-8B 在长度上限 `40960` 下生成的同一批候选，每题 8 份，覆盖 AIME、MATH、GPQA Diamond、calendar、meeting、logical_deduction_five_objects、causal_judgement 七个任务。
+
+这次只调整评测回答的阶段数：在 `original` 算法和熵阈值 `0.8` 不变的条件下，将原来的目标阶段数 `12` 分别改为 `4、8、16、20`。例如，同一份回答可以被划成较少的长阶段，也可以被划成较多的短阶段，再由同一个评分模型打分，观察选择结果是否改变。这里改变的是评测时怎样划分回答，训练数据及其标签保持固定。
+
+每组划分均比较 `N=1、2、4、8`，并保留 `product、min、mean、last` 四种阶段分数汇总方式。这四种方式分别把阶段分数相乘、取最低分、取平均分或取最后一个阶段的分数，再选择总分最高的候选。四组阶段数、七个任务、七个评分模型合计 **196 组评测**。阶段数是算法的目标值，token 边界映射到 step 后可能合并，实际阶段数应以新输出中的 `phase_ranges` 为准。
+
+下面在 Linux 服务器上使用 1.1 中的环境，所有命令都在 `internal_time_series` 仓库的上一级目录运行。
+
+**（1）准备固定的Transformer和六个PRM**
+
+本节的统一入口为：
+
+```text
+internal_time_series/scripts/bash/run_phase_count_ablation_40960.sh
+internal_time_series/scripts/run_phase_count_ablation.py
+```
+
+Transformer 默认读取下面训练目录中的 `best_model.pt` 和 `metrics.json`，与 1.4.3 的第一组一致：
+
+```text
+internal_time_series/results/train/phase_predict/12_0.8_8192/Qwen3-8B/Qwen3-8B_5000_12_0.8_8192_transformer_prob_multi_dim_causal_hybrid_a0.8_p0.2_l8_h12_d384_dffn1536_r0.25_1e-6_b1/
+```
+
+生成模型及 PRM 默认从 `/mnt/wangchenglong/models` 读取。先按 1.2.1 准备模型，确认下面八个目录存在；其中 Llama-PRM800K 是 VersaPRM 的基座模型。
+
+| 用途 | 模型文件夹 |
+| --- | --- |
+| 生成模型及 token 熵计算 | `Qwen3-8B` |
+| 六个 PRM baseline | `Qwen2.5-Math-PRM-7B`、`Qwen-2.5-7B-FoVer-PRM-2026`、`VersaPRM`、`RLHFlow-PRM-Deepseek-8B`、`RLHFlow-PRM-Mistral-8B`、`math-shepherd-mistral-7b-prm` |
+| VersaPRM 基座 | `Llama-PRM800K` |
+
+`VersaPRM/adapter_config.json` 的 `base_model_name_or_path` 必须指向本机的 `Llama-PRM800K` 目录。已有环境也需按 1.4.4 安装数学判题依赖 `pylatexenc==2.10`。
+
+**（2）准备七个任务可复用的生成结果和token熵**
+
+本次沿用 1.4.3 的缓存来源。每个任务的源目录为：
+
+```text
+internal_time_series/results/eval/best_of_n_prms/Qwen3-8B/{数据集名}_12_0.8/Qwen3-8B_deepscaler5000_transformer_prob_multi_dim_causal_hybrid_a0.8_p0.2_l8_h12_d384_dffn1536_5000_r0.25_1e-6_b1/
+```
+
+这里的旧文件夹名仅表示候选回答和 token 信息的来源，评分时使用的是第（1）步列出的新训练 checkpoint。七个任务需要的缓存布局如下，共 **14 个源文件**：
+
+| 数据集名 | 源目录内的生成缓存，包含回答 token 及其 logprob | 源目录内的 token 熵缓存 |
+| --- | --- | --- |
+| `aime`、`math` | `.generation_tmp.jsonl` | `.token_entropies.jsonl` |
+| `gpqa_diamond`、`logical_deduction_five_objects`、`causal_judgement` | `.bon_generation.jsonl` | `.bon_token_entropies.jsonl` |
+| `calendar`、`meeting` | `.staging/.bon_generation.jsonl` | `.bon_token_entropies.jsonl` |
+
+若这些文件已按 1.2.1 下载到服务器，直接检查即可。还没有时，先登录 ModelScope，再执行下面的命令。先设置两个路径变量，用于缩短后面的下载命令：
+
+```bash
+CACHE_ROOT=results/eval/best_of_n_prms/Qwen3-8B
+CACHE_FOLDER=Qwen3-8B_deepscaler5000_transformer_prob_multi_dim_causal_hybrid_a0.8_p0.2_l8_h12_d384_dffn1536_5000_r0.25_1e-6_b1
+for DATASET in aime math; do modelscope download --dataset andistance/internal_time_series --local_dir internal_time_series --include "$CACHE_ROOT/${DATASET}_12_0.8/$CACHE_FOLDER/.generation_tmp.jsonl" "$CACHE_ROOT/${DATASET}_12_0.8/$CACHE_FOLDER/.token_entropies.jsonl"; done
+for DATASET in gpqa_diamond logical_deduction_five_objects causal_judgement; do modelscope download --dataset andistance/internal_time_series --local_dir internal_time_series --include "$CACHE_ROOT/${DATASET}_12_0.8/$CACHE_FOLDER/.bon_generation.jsonl" "$CACHE_ROOT/${DATASET}_12_0.8/$CACHE_FOLDER/.bon_token_entropies.jsonl"; done
+for DATASET in calendar meeting; do modelscope download --dataset andistance/internal_time_series --local_dir internal_time_series --include "$CACHE_ROOT/${DATASET}_12_0.8/$CACHE_FOLDER/.staging/.bon_generation.jsonl" "$CACHE_ROOT/${DATASET}_12_0.8/$CACHE_FOLDER/.bon_token_entropies.jsonl"; done
+```
+
+之后运行缓存检查：
+
+```bash
+bash internal_time_series/scripts/bash/run_phase_count_ablation_40960.sh --stage check
+```
+
+检查会逐条核对题目、标准答案、候选编号和 token 信息，要求每题的 8 份候选完整，并检查熵是否对应同一份 token 序列。文件缺失、候选不完整或题库版本不匹配时会停止并列出问题，先修复或完成原实验的缓存，再继续本节。当前本地工作区未备齐这些缓存，完整性需在保存实验结果的服务器上验证。
+
+**（3）把生成结果和token熵复制到四组新实验目录**
+
+缓存检查通过后运行：
+
+```bash
+bash internal_time_series/scripts/bash/run_phase_count_ablation_40960.sh --stage prepare
+```
+
+脚本只复制阶段划分前的生成和 token 熵缓存。新实验会根据 `4、8、16、20` 各自的参数重新构造 phase 边界并打分。新目录位于：
+
+```text
+internal_time_series/results/eval/phase_count_ablation/Qwen3-8B_5000_12_0.8_8192/{数据集名}_{阶段数}_0.8_40960/{评分模型目录名}/
+```
+
+AIME 和 MATH 先把缓存放到 Transformer 目录；后续六个 PRM 直接读取同一划分下由该 Transformer 生成的 `summary.jsonl`、`steps.jsonl`。其他五个任务分别向 Transformer 和六个 PRM 目录分发相同的生成和熵文件。默认共准备 148 个缓存目录、复制 296 个文件，复制前会打印所需磁盘空间并检查剩余容量。
+
+重复执行准备命令会保留已完成的本次缓存。脚本会检查来源和实验参数是否一致，若目标目录属于其他实验或候选回答发生变化，则报错并要求使用新的结果目录。生成和熵缓存采用独立文件副本，原始缓存可继续用于其他实验。
+
+**（4）检查GPU并开始四组评测**
+
+默认使用物理 GPU `0`～`31`。四组阶段数按 `4、8、16、20` 顺序运行；每组按第一个段落列出的七个任务顺序运行，每个任务先评测 Transformer，再依次评测六个 PRM。一个评测进程成功结束后才启动下一个进程，因此当前进程使用整个已配置卡池。
+
+TP 数保持原设置：Transformer 及熵计算使用 TP=1、DP=32；AIME、MATH、GPQA Diamond 和两个 NaturalPlan 任务的 PRM 使用 TP=2、DP=16；两个 BBH 任务的 PRM 使用 TP=1、DP=32。PRM 评分批大小默认是 1，可根据显存调整。PRM 输入长度上限沿用旧流程的 `500000`，评测回答本身的生成和上下文上限仍是 `40960`；具体模型是否支持相应长度及显存需求，需要在服务器上验证。
+
+可以先打印全部 196 条命令，查看模型、缓存、输出位置及 GPU 参数：
+
+```bash
+bash internal_time_series/scripts/bash/run_phase_count_ablation_40960.sh --dry-run
+```
+
+确认所选 GPU 空闲后，运行完整评测：
+
+```bash
+bash internal_time_series/scripts/bash/run_phase_count_ablation_40960.sh
+```
+
+该命令会自动执行缓存检查和准备，再开始打分。需要更改模型路径时，可在同一条命令后修改路径，并显式保留 GPU `0`～`31` 的配置，例如：
+
+```bash
+bash internal_time_series/scripts/bash/run_phase_count_ablation_40960.sh --models-root /srv/models --gpus 0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25,26,27,28,29,30,31 --prm-tp 2
+```
+
+常用参数包括：`--source-root` 指向七个 `{数据集名}_12_0.8` 文件夹的上一级；`--source-folder` 指定共同的源模型文件夹名；`--train-dir` 指向本次固定评分模型的训练目录；`--output-root` 设置独立的新结果根目录；`--prm-batch-size` 调整 PRM 的评分批大小。改变评分模型或缓存来源时，使用新的结果根目录。
+
+如果只想先运行其中一组或一个任务，可以使用：
+
+```bash
+bash internal_time_series/scripts/bash/run_phase_count_ablation_40960.sh --segments 4 --tasks aime
+```
+
+**（5）查看结果、补跑12阶段对照与中断恢复**
+
+每个评分模型的 Best-of-N 正确率以其目录中的 **`metrics.csv`** 为准。GPQA 和 BBH 还会产生 `metrics.json`；AIME、MATH 和 NaturalPlan 的统一读取入口是 `metrics.csv`。七种评分模型的目录名分别是本次训练目录名，以及 `Qwen2.5-Math-PRM-7B_phases`、`Qwen-2.5-7B-FoVer-PRM-2026_phases`、`VersaPRM_phases`、`RLHFlow-PRM-Deepseek-8B_phases`、`RLHFlow-PRM-Mistral-8B_phases`、`Math-Shepherd-PRM-7B_phases`。
+
+全部运行成功后，脚本自动将四种汇总方式下的 `N=1、2、4、8` 结果写入：
+
+```text
+internal_time_series/results/eval/phase_count_ablation/Qwen3-8B_5000_12_0.8_8192/phase_count_best_of_n.csv
+internal_time_series/results/eval/phase_count_ablation/Qwen3-8B_5000_12_0.8_8192/phase_count_summary_status.json
+```
+
+汇总表逐行记录阶段数、任务、评分模型、N、汇总方式和正确率，不把不同任务合成一个总分。若单独汇总已有结果，运行：
+
+```bash
+bash internal_time_series/scripts/bash/run_phase_count_ablation_40960.sh --stage summarize
+```
+
+缺失或尚不完整的结果会在状态文件中列出，命令返回非零退出码；已有结果仍可查看，缺失部分不按零分计算。
+
+原来的 12 阶段 Transformer 对照应使用 1.4.3 第一组、由 `12_0.8_8192` 训练数据得到的模型结果。旧缓存来源文件夹内的 Transformer 指标属于旧评分模型，不能直接作为本次训练模型的 12 阶段对照。若要将 12 阶段也放进本次相同流程和统一汇总中，可单独补跑：
+
+```bash
+bash internal_time_series/scripts/bash/run_phase_count_ablation_40960.sh --segments 12
+bash internal_time_series/scripts/bash/run_phase_count_ablation_40960.sh --stage summarize --segments 4 8 12 16 20
+```
+
+日志保存在 `internal_time_series/results/eval/logs/phase_count_ablation/{时间戳与进程号}/{数据集名}_{阶段数}/{评分模型目录名}.log`。任一评测失败后，脚本会停止后续任务并给出日志位置。修复后重跑原命令，既有评测入口会通过 `--resume` 或 `--bon_resume` 继续本次划分的中间结果。只改变 GPU 分配时可以继续原实验；改变阶段数时使用对应的新目录，改变缓存来源或评分模型时使用新的 `--output-root`。
 
 ### 1.5 使用ReProbe UHead进行phase级Best-of-N评测
 
