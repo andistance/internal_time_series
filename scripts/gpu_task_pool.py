@@ -20,6 +20,10 @@ LOCAL_LOCKS = {}
 LOCAL_LOCKS_GUARD = threading.Lock()
 
 
+class YieldGPU(RuntimeError):
+    """Only our subprocess was stopped so an external GPU job can proceed."""
+
+
 @contextmanager
 def file_lock(path, cancellable=True):
     path = Path(path)
@@ -193,8 +197,13 @@ class Monitor:
                 value = dict(time=time.time(), pid=os.getpid(), ok=False, error=str(error))
                 print(f"[GPU MONITOR ERROR] {error}; allocation still requires a successful fresh query", flush=True)
             temporary = self.pool.root / ("monitor_status_" + str(os.getpid()) + ".tmp")
-            temporary.write_text(json.dumps(value, indent=2) + "\n", encoding="utf8")
-            os.replace(temporary, self.pool.root / "monitor_status.json")
+            try:
+                temporary.write_text(json.dumps(value, indent=2) + "\n", encoding="utf8")
+                os.replace(temporary, self.pool.root / "monitor_status.json")
+            except OSError as error:
+                # A Windows reader can briefly prevent atomic replacement.
+                # Keep monitoring; allocation always makes its own fresh query.
+                print(f"[GPU STATUS WRITE ERROR] {error}; retry next poll", flush=True)
             self.closed.wait(self.pool.poll)
 
     def close(self):
@@ -228,17 +237,63 @@ def cancel_all():
         stop(process, group)
 
 
-def execute(command, env, log_path=None, cwd=None, new_session=True):
+def foreign_processes(state, cards, process, process_group=None):
+    """Find GPU processes outside our job. Never signal any returned PID."""
+    foreign = {}
+    for card in cards:
+        if card not in state:
+            raise RuntimeError(f"Leased GPU {card} disappeared from nvidia-smi")
+        for pid in state[card]["pids"]:
+            if pid == process.pid:
+                continue
+            if os.name != "nt" and process_group is not None:
+                try:
+                    if os.getpgid(pid) == process_group:
+                        continue
+                except (ProcessLookupError, PermissionError):
+                    # Host PIDs can be invisible inside a container. Unknown
+                    # ownership must not be mistaken for one of our workers.
+                    pass
+            foreign.setdefault(card, []).append(pid)
+    return foreign
+
+
+def execute(command, env, log_path=None, cwd=None, new_session=True, pool=None, cards=None):
     """Keep the lease until the subprocess group has exited, including cancellation."""
-    handle = Path(log_path).open("w", encoding="utf8") if log_path else None
+    # Keep attempts and resume messages when an opportunistic job yields a GPU.
+    handle = Path(log_path).open("a", encoding="utf8") if log_path else None
     process = None
     try:
         process = subprocess.Popen(command, env=env, cwd=cwd, stdout=handle,
             stderr=subprocess.STDOUT if handle else None, start_new_session=new_session and os.name != "nt")
         with ACTIVE_LOCK:
             ACTIVE[process.pid] = process, new_session
-        code = process.wait()
+        group = (process.pid if new_session else os.getpgrp()) if os.name != "nt" else None
+        def conflicts():
+            return foreign_processes(pool.monitor(), cards, process, group)
+        if pool is None:
+            code = process.wait()
+        else:
+            if not cards:
+                raise ValueError("Live GPU monitoring requires the leased cards")
+            while True:
+                if CANCELLED.is_set():
+                    raise RuntimeError("GPU scheduling cancelled")
+                try:
+                    code = process.wait(timeout=pool.poll)
+                    break
+                except subprocess.TimeoutExpired:
+                    foreign = conflicts()
+                    if foreign:
+                        print(f"[GPU YIELD] external processes={foreign}; stop only our PID {process.pid}, then requeue", flush=True)
+                        raise YieldGPU(f"External GPU job detected: {foreign}")
         if code:
+            # A competing job can cause CUDA OOM before the next monitoring tick.
+            if pool is not None:
+                foreign = conflicts()
+                if foreign:
+                    print(f"[GPU YIELD] our job exited ({code}) while external processes={foreign}; requeue", flush=True)
+                    raise YieldGPU(f"External GPU job detected after exit: {foreign}")
             raise RuntimeError(f"Job failed ({code}); log={log_path}")
     finally:
         if process is not None:

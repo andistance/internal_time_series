@@ -12,7 +12,7 @@ import sys
 import tempfile
 import threading
 import unittest
-from unittest.mock import patch
+from unittest.mock import patch, Mock
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
@@ -98,6 +98,48 @@ class PoolTests(unittest.TestCase):
             self.assertEqual(set(state["gpus"]),{"0","1"})
         finally:monitor.close()
 
+    def test_external_job_stops_only_our_child_and_releases_lease(self):
+        # A real child process must be terminated; the external PID is this test
+        # process and must remain alive throughout the retry handoff.
+        state = self.state()
+        pool = gpu.Pool(self.temp.name, ["20"], monitor=lambda:state, poll=.03)
+        with self.assertRaises(gpu.YieldGPU):
+            with pool.acquire("opportunistic") as cards:
+                state["20"]["pids"] = [os.getpid()]
+                gpu.execute([sys.executable,"-c","import time; time.sleep(10)"], dict(os.environ),
+                            pool=pool, cards=cards)
+        self.assertFalse(list(Path(self.temp.name).glob("gpu_*.json")))
+        self.assertFalse(gpu.ACTIVE)
+        self.assertTrue(gpu.pid_alive(os.getpid()))
+
+    def test_own_worker_group_is_allowed_but_foreign_group_is_detected(self):
+        state = {"20":dict(pids=[100,101,202])}
+        process = Mock(pid=100)
+        with patch.object(gpu.os,"name","posix"), patch.object(gpu.os,"getpgid",create=True,
+                side_effect=lambda pid:{101:100,202:202}[pid]):
+            self.assertEqual(gpu.foreign_processes(state,["20"],process,100),{"20":[202]})
+
+    def test_status_write_failure_does_not_kill_the_monitor(self):
+        import time
+        pool=gpu.Pool(self.temp.name,["20"],monitor=self.state,poll=.01)
+        replace=gpu.os.replace
+        calls=[]
+        def first_write_fails(source,target):
+            calls.append(1)
+            if len(calls)==1:raise PermissionError("reader briefly holds status file")
+            return replace(source,target)
+        monitor=gpu.Monitor(pool)
+        with patch.object(gpu.os,"replace",side_effect=first_write_fails):
+            monitor.start()
+            try:
+                path=Path(self.temp.name)/"monitor_status.json"
+                deadline=time.monotonic()+3
+                while not path.exists() and time.monotonic()<deadline:time.sleep(.01)
+                self.assertTrue(path.exists())
+                self.assertGreaterEqual(len(calls),2)
+                self.assertTrue(monitor.thread.is_alive())
+            finally:monitor.close()
+
 
 class PlanTests(unittest.TestCase):
     def test_real_parsers_accept_all_eleven_commands(self):
@@ -180,8 +222,12 @@ class PlanTests(unittest.TestCase):
                 self.assertTrue("pure_loss.py" in job["command"][2] or any("cache_only_runtime.py" in v for v in job["command"]))
         output=io.StringIO()
         with contextlib.redirect_stdout(output):runner.main(["--dry_run"])
-        self.assertEqual(sum(line.startswith("TRAIN ") for line in output.getvalue().splitlines()),6)
-        self.assertEqual(sum(line.startswith("EVAL ") for line in output.getvalue().splitlines()),50)
+        self.assertEqual(sum(line.startswith("TRAIN ") for line in output.getvalue().splitlines()),2)
+        self.assertEqual(sum(line.startswith("EVAL ") for line in output.getvalue().splitlines()),22)
+        self.assertNotIn("1_train_transformer_without_",output.getvalue())
+        for section in ("both","ablation4"):
+            with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
+                runner.configuration(["--sections",section])
 
     def test_dynamic_eval_rewrites_both_physical_and_relative_gpu_flags(self):
         with tempfile.TemporaryDirectory(dir=ROOT/"tmp") as folder:
@@ -195,6 +241,19 @@ class PlanTests(unittest.TestCase):
             self.assertEqual(command[command.index("--bon_gpus")+1],"20;25")
             self.assertEqual(command[command.index("--bon_value_device")+1],"0;1")
             self.assertEqual(command[command.index("--bon_tensor_parallel_size")+1],"1")
+
+    def test_eval_yields_then_reacquires_without_starting_another_dataset(self):
+        with tempfile.TemporaryDirectory(dir=ROOT/"tmp") as folder:
+            args=runner.configuration(["--pool_dir",folder,"--gpus","20,25"])
+            pool=gpu.Pool(folder,args.gpu_ids,monitor=lambda:{g:dict(memory=0,utilization=0,pids=[])
+                                                          for g in args.gpu_ids})
+            job=runner.loss_eval_job(args,runner.LOSSES[0],"aime")
+            with patch.object(runner,"execute",side_effect=[gpu.YieldGPU("3.3"),None]) as execute:
+                runner.evaluate_job(args,pool,job,Path(folder))
+            self.assertEqual(execute.call_count,2)
+            self.assertEqual(execute.call_args_list[0].args[0],execute.call_args_list[1].args[0])
+            self.assertEqual(execute.call_args.kwargs["cards"],["20","25"])
+            self.assertFalse(list(Path(folder).glob("gpu_*.json")))
 
 
 class TrainingTests(unittest.TestCase):
@@ -269,6 +328,41 @@ class TrainingTests(unittest.TestCase):
                     list(self.mse.iter_cv_fold_results(args,seq,iter(splits),folder,None))
             finally:
                 self.mse.iter_cv_fold_results=original
+
+    def test_fold_yields_and_retries_then_replays_the_completed_result(self):
+        import numpy as np
+        from argparse import Namespace
+        from scripts import gpu_training_dispatch as dispatch
+        with tempfile.TemporaryDirectory(dir=ROOT/"tmp") as folder:
+            folder=Path(folder)
+            data=folder/"data.jsonl";data.write_text("{}\n")
+            args=Namespace(input_files=[str(data)],lr=1e-6)
+            seq=[dict(sample_uid="a",group_id="g")]
+            splits=[(np.array([0]),np.array([],dtype=int))]
+            pool=gpu.Pool(folder/"pool",["20"],monitor=lambda:{"20":dict(memory=0,utilization=0,pids=[])})
+            attempts=[]
+            def execute(command,*a,**kw):
+                attempts.append(kw)
+                if len(attempts)==1:
+                    raise gpu.YieldGPU("existing 3.3 job")
+                item=self.bce.torch.load(command[-2],map_location="cpu",weights_only=False)
+                self.bce.torch.save(dict(signature=item["signature"],result=(1,"done")),command[-1])
+            original=self.bce.iter_cv_fold_results
+            try:
+                dispatch.install(self.bce)
+                with patch.dict(os.environ,EXPERIMENT_TRAIN_PREFERRED="20",EXPERIMENT_GPU_YIELD="1"), \
+                        patch.object(dispatch,"from_environment",return_value=pool), \
+                        patch.object(dispatch,"execute",side_effect=execute):
+                    results=[]
+                    with self.assertRaises(dispatch.FoldsReady):
+                        results.extend(self.bce.iter_cv_fold_results(args,seq,iter(splits),folder,None))
+                self.assertEqual(results,[(1,"done")])
+                self.assertEqual(len(attempts),2)
+                self.assertTrue(all(a["cards"]==["20"] for a in attempts))
+                self.assertFalse(list(folder.glob("fold_*/scheduled_payload.pt")))
+                self.assertFalse(list((folder/"pool").glob("gpu_*.json")))
+                self.assertFalse(gpu.CANCELLED.is_set())
+            finally:self.bce.iter_cv_fold_results=original
 
 
 if __name__=="__main__":unittest.main(verbosity=2)

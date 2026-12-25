@@ -1,4 +1,7 @@
-"""README 1.7.5 and 3.3: shared live GPU scheduling, one evaluation dataset at a time."""
+"""Run only README 1.7.5 on idle GPUs while existing experiments continue.
+
+The historical filename is retained for compatibility. No 3.3 job is launched.
+"""
 from __future__ import annotations
 import argparse
 from concurrent.futures import ThreadPoolExecutor, as_completed
@@ -15,7 +18,7 @@ ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 from ablation.ablation_4 import run_feature_ablation as a4
-from scripts.gpu_task_pool import Pool, Monitor, file_lock, execute, cancel_all
+from scripts.gpu_task_pool import Pool, Monitor, file_lock, execute, cancel_all, YieldGPU
 from scripts.run_phase_count_ablation import inspect_generation, inspect_entropy, file_digest
 
 LOSSES = ("scalar_pure_bce", "regress_pure_mse")
@@ -26,7 +29,8 @@ MARKER = ".loss_only_experiment.json"
 def configuration(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--stage", choices=("all", "preflight", "prepare", "train", "eval", "report"), default="all")
-    parser.add_argument("--sections", choices=("both", "loss_only", "ablation4"), default="both")
+    parser.add_argument("--sections", choices=("loss_only",), default="loss_only",
+                        help="Compatibility option; this entry starts only 1.7.5, never 3.3")
     parser.add_argument("--losses", nargs="+", choices=LOSSES, default=list(LOSSES))
     parser.add_argument("--tasks", nargs="+", choices=TASKS, default=list(TASKS))
     parser.add_argument("--gpus", default=os.environ.get("AVAILABLE_GPUS", ",".join(map(str, range(32)))))
@@ -196,20 +200,25 @@ def loss_eval_job(args, loss, task):
 
 
 def evaluate_job(args, pool, job, logs):
-    # Across both sections, one dataset owns evaluation GPUs until it completes.
+    # Only one 1.7.5 dataset at a time; existing 3.3 is not controlled by this lock.
     with file_lock(args.pool_dir / "evaluation.lock"):
         maximum = args.eval_max_gpus
         if maximum < job["tp"]:
             raise ValueError("Configured GPU pool cannot form the unchanged TP group")
-        with pool.acquire(logs.name + "/" + job["name"], minimum=job["tp"], maximum=maximum, tp=job["tp"]) as cards:
-            command = list(job["command"])
-            prefix = job["prefix"]
-            groups = ";".join(",".join(cards[i:i+job["tp"]]) for i in range(0,len(cards),job["tp"]))
-            replace(command, "--" + prefix + "gpus", groups)
-            replace(command, "--" + prefix + "value_device", ";".join(map(str, range(len(cards)))))
-            # Value scorer TP remains one; generation/phase TP is taken unchanged from the template.
-            execute(command, dict(os.environ, CUDA_VISIBLE_DEVICES=",".join(cards), TOKENIZERS_PARALLELISM="false"),
-                    logs / (job["name"] + ".log"), ROOT.parent)
+        while True:
+            with pool.acquire(logs.name + "/" + job["name"], minimum=job["tp"], maximum=maximum, tp=job["tp"]) as cards:
+                command = list(job["command"])
+                prefix = job["prefix"]
+                groups = ";".join(",".join(cards[i:i+job["tp"]]) for i in range(0,len(cards),job["tp"]))
+                replace(command, "--" + prefix + "gpus", groups)
+                replace(command, "--" + prefix + "value_device", ";".join(map(str, range(len(cards)))))
+                # TP is taken unchanged from the original template.
+                try:
+                    execute(command, dict(os.environ, CUDA_VISIBLE_DEVICES=",".join(cards), TOKENIZERS_PARALLELISM="false"),
+                            logs / (job["name"] + ".log"), ROOT.parent, pool=pool, cards=cards)
+                    break
+                except YieldGPU:
+                    pass  # Resume this dataset on a newly acquired idle group.
 
 
 def validate_loss(args, loss):
@@ -283,67 +292,51 @@ def main(argv=None):
     args = configuration(argv)
     four = a4_args(args)
     metadata = a4.baseline(four, required=not args.dry_run)
-    models = []
-    if args.sections in ("both", "loss_only"):
-        models += [loss_train_job(args, loss) for loss in args.losses]
-    if args.sections in ("both", "ablation4"):
-        for feature in four.variants:
-            job = a4.train_job(four, feature, metadata)
-            command = job["command"]
-            for flag, count in (("--fold_gpu_ids",5),("--refit_gpu_id",1)):
-                index = command.index(flag); del command[index:index+count+1]
-            models.append(dict(job, command=command, preferred=job["gpus"] + [str(i) for i in range(20)] + args.gpu_ids,
-                               section="ablation4"))
+    models = [loss_train_job(args, loss) for loss in args.losses]
     if args.dry_run:
         for model in models:
             print("TRAIN", model["name"], "preferred folds", model["preferred"][:5], "one GPU/fold; fewer free cards => queue")
             print(shlex.join(model["command"]))
-            jobs = ([loss_eval_job(args, model["name"], t) for t in args.tasks] if model["section"] == "loss_only"
-                    else [dict(j, prefix="bon_" if "--bon_checkpoint_path" in j["command"] else "", tp=1) for j in a4.evaluation_jobs(four, model["name"])])
+            jobs = [loss_eval_job(args, model["name"], t) for t in args.tasks]
             for job in jobs:
-                print("EVAL", model["name"], job["name"], "TP="+str(job["tp"]), "DP=available up to", args.eval_max_gpus, "one dataset globally")
+                print("EVAL", model["name"], job["name"], "TP="+str(job["tp"]), "DP=available up to", args.eval_max_gpus, "one 1.7.5 dataset at a time; yield to external jobs")
                 preview=list(job["command"])
                 replace(preview,"--"+job["prefix"]+"gpus","<free-physical-TP-groups-at-launch>")
                 replace(preview,"--"+job["prefix"]+"value_device","<relative-DP-devices-at-launch>")
                 print(shlex.join(preview))
         return
     metadata = a4.preflight(four) if args.stage in ("all", "preflight", "train") else a4.baseline(four)
-    needed = args.tasks if args.sections != "ablation4" else four.tasks
-    cached = sources(args, needed) if args.stage != "train" else {}
+    cached = sources(args, args.tasks) if args.stage != "train" else {}
     if args.stage == "preflight":
         print("Checked existing data/caches; no GPU job started")
         return
     if args.stage in ("all", "prepare", "eval"):
-        if args.sections != "ablation4":
-            prepare_losses(args, cached)
-        if args.sections != "loss_only":
-            a4.prepare(four, {t:cached[t] for t in four.tasks})
+        prepare_losses(args, cached)
     if args.stage == "prepare":
         return
     if args.stage in ("all", "train", "eval"):
         pool = Pool(args.pool_dir, args.gpu_ids, poll=args.poll_seconds)
         monitor = Monitor(pool)
         monitor.start()
-        logs = ROOT / "results/eval/logs/loss_only_and_ablation4" / (datetime.now().strftime("%Y%m%d_%H%M%S") + "_" + str(os.getpid()))
+        logs = ROOT / "results/eval/logs/loss_only_1_7_5" / (datetime.now().strftime("%Y%m%d_%H%M%S") + "_" + str(os.getpid()))
         logs.mkdir(parents=True, exist_ok=True)
         def pipeline_body(model):
             name = model["name"]
             logdir = logs / name; logdir.mkdir(exist_ok=True)
-            check = (lambda:validate_loss(args,name)) if model["section"]=="loss_only" else (lambda:a4.check_training_result(four,name,metadata))
+            check = lambda:validate_loss(args,name)
             if args.stage in ("all", "train"):
                 if (model["output"] / "metrics.json").exists() and (model["output"] / "best_model.pt").exists():
                     check()
                 else:
                     env = dict(os.environ, CUDA_VISIBLE_DEVICES="", EXPERIMENT_GPU_POOL=str(args.pool_dir),
                         EXPERIMENT_GPU_IDS=",".join(args.gpu_ids), EXPERIMENT_GPU_POLL=str(args.poll_seconds),
-                        EXPERIMENT_TRAIN_PREFERRED=",".join(model["preferred"]))
+                        EXPERIMENT_TRAIN_PREFERRED=",".join(model["preferred"]), EXPERIMENT_GPU_YIELD="1")
                     command = model["command"]
                     execute([args.python, "-u", str(ROOT / "scripts/gpu_training_dispatch.py"), "--main", command[2], *command[3:]],
                             env, logdir / "coordinator.log", ROOT.parent)
             check()
             if args.stage in ("all", "eval"):
-                jobs = ([loss_eval_job(args,name,t) for t in args.tasks] if model["section"]=="loss_only" else
-                    [dict(j,prefix="bon_" if "--bon_checkpoint_path" in j["command"] else "",tp=1) for j in a4.evaluation_jobs(four,name)])
+                jobs = [loss_eval_job(args,name,t) for t in args.tasks]
                 for job in jobs:
                     evaluate_job(args,pool,job,logdir)
         def pipeline(model):
@@ -360,10 +353,7 @@ def main(argv=None):
             executor.shutdown(wait=True,cancel_futures=True)
             monitor.close()
     if args.stage in ("all", "eval", "report"):
-        if args.sections != "ablation4":
-            report_losses(args,cached)
-        if args.sections != "loss_only":
-            a4.report(four,{t:cached[t] for t in four.tasks})
+        report_losses(args,cached)
 
 
 if __name__ == "__main__":

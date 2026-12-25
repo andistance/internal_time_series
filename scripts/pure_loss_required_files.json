@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "purpose": "README 1.7.5 with 3.3: source and local dependency inventory",
+  "purpose": "README 1.7.5 only: opportunistic GPU execution alongside existing jobs; source and local dependency inventory",
   "hash_normalization": "CRLF to LF",
   "manifest_path": "scripts/pure_loss_required_files.json",
   "excludes": [
@@ -105,7 +105,7 @@
     },
     {
       "path": "README.md",
-      "sha256_lf": "ed9cc0161b33b2fae16e8b6bc71a5da7bbf2fcb0f60f6b879a5e17a7388be955"
+      "sha256_lf": "1cbe4dba614c5a4cc15532bfe3045570b4ac8ada608f462fef27fcfcc682f0e3"
     },
     {
       "path": "ablation/__init__.py",
@@ -213,7 +213,7 @@
     },
     {
       "path": "ablation/ablation_4/required_files.json",
-      "sha256_lf": "12066150efbc877d8c2b7ae0d605b1c6561a817ea21e3883e8a7ec186403baf9"
+      "sha256_lf": "227eecfbb67684d771ee92ec38a2cf3cfae05333cfbe420fb349a6a7ae5c09cf"
     },
     {
       "path": "ablation/ablation_4/run_feature_ablation.py",
@@ -313,11 +313,11 @@
     },
     {
       "path": "scripts/bash/run_1_7_5_and_3_3_dynamic.sh",
-      "sha256_lf": "e58b7f43fa942ae9d6721eb3860c078313b7068371c9081141d9c5908a093f07"
+      "sha256_lf": "b5ac1bdcf51b8e81eb4ff9fbc3f50eac44fd621f487da722207e23443182dfcd"
     },
     {
       "path": "scripts/bash/run_1_7_5_pure_losses.sh",
-      "sha256_lf": "e900c154bee9e805e5a1ac03f43c5762ae7a4fd1085a66115103546a18dbcd62"
+      "sha256_lf": "9de9f5ecbe5f72d2c5f4332f487d71193c356c7e35f7e03e8602bcb84e506566"
     },
     {
       "path": "scripts/bash/test_5000_12_0.8_40960_regress_pure_mse.sh",
@@ -349,15 +349,15 @@
     },
     {
       "path": "scripts/gpu_task_pool.py",
-      "sha256_lf": "f06d78f113f646f5f14cc05423ed6aa82b95708763aa4f165e0f334c9deaaf9c"
+      "sha256_lf": "15bf97a604cc205e842461bf85858fe06d698f0742db8a70424cb74f2c54e961"
     },
     {
       "path": "scripts/gpu_training_dispatch.py",
-      "sha256_lf": "91513a66cb5845c5a572da1177668e2231d3c47f470d8f44619961fe57f40282"
+      "sha256_lf": "3fb8f5b7479eee080b0ed60770b1683aa936a3c20b7a758a48bfd104d89652c5"
     },
     {
       "path": "scripts/run_loss_only_with_ablation4.py",
-      "sha256_lf": "79a4adbcdf4ebc80cd814cc41ffc929d13f20417717607cd54014c3328414a12"
+      "sha256_lf": "52336812424ea9e12a8c790ffc69ee8d68c82dd819454b66e1de9a9bbffe2e93"
     },
     {
       "path": "scripts/run_phase_count_ablation.py",
@@ -625,7 +625,7 @@
     },
     {
       "path": "tests/test_pure_loss_dynamic.py",
-      "sha256_lf": "d19c06e5a53c647a2170d39b5fb33f28d6393c414e6e7a2f36595b9e33d73bb9"
+      "sha256_lf": "7c81fe2498aae1953ff4ebb465fadbc787769a8babae88c973dc924f9c45f929"
     },
     {
       "path": "tests/test_pure_loss_source_inventory.py",
