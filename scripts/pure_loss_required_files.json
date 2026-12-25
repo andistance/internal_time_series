@@ -1,0 +1,635 @@
+{
+  "schema_version": 1,
+  "purpose": "README 1.7.5 with 3.3: source and local dependency inventory",
+  "hash_normalization": "CRLF to LF",
+  "manifest_path": "scripts/pure_loss_required_files.json",
+  "excludes": [
+    "generated training/evaluation data",
+    "model weights",
+    "results",
+    "__pycache__",
+    "*.pyc"
+  ],
+  "files": [
+    {
+      "path": "BBH/__init__.py",
+      "sha256_lf": "e259774aa72bab7c2ddca8673071d37a14e6c11b571c929f8e292b0454549753"
+    },
+    {
+      "path": "BBH/bbh_dataset.py",
+      "sha256_lf": "a6b7e6857884e9805de02b25e344b2e034fca9fae153c0d93203da48379367cd"
+    },
+    {
+      "path": "BBH/bbh_scorer.py",
+      "sha256_lf": "1de417295bf7c9aa92e134582a8c9d764a681fb710b0fbe7541e241e84ba969e"
+    },
+    {
+      "path": "BBH/run_prm_bon.py",
+      "sha256_lf": "9c13c694e2d25a263eddd395d4211d876a590813d65423ad98ecd83e90244217"
+    },
+    {
+      "path": "BBH/run_step_prm_bon.py",
+      "sha256_lf": "ef4462f43508a99894781b4a665deeaf1cba9d1f046d73a79d22a19c2489a604"
+    },
+    {
+      "path": "BBH/run_transformer_bon.py",
+      "sha256_lf": "e957073f49d9cb282c02ac2ca12486dda2a056f37c788c9467282e6017e39c14"
+    },
+    {
+      "path": "BBH/run_transformer_bon_ablation_2_multi_signal.py",
+      "sha256_lf": "23a52f6f694664d08908e05c18c1333e87c04522abd6743050d0eb571b14b8fc"
+    },
+    {
+      "path": "GPQA/baselines/gpqa_core.py",
+      "sha256_lf": "094cd69e731083e4630f73a321e31b44c0d297e681e7134123b2bbe1a27b8c79"
+    },
+    {
+      "path": "GPQA/baselines/gpqa_dataset.py",
+      "sha256_lf": "e32740af534fb3decf7e6480786c441c310fe7bb30cebedb79c510984ee577fc"
+    },
+    {
+      "path": "GPQA/baselines/run_prm_bon.py",
+      "sha256_lf": "c9e0adfa16821d1889dddb9a8f51e63d514520bccec80b2846d17af198c5e6f8"
+    },
+    {
+      "path": "GPQA/baselines/run_step_prm_bon.py",
+      "sha256_lf": "b890f2142ba02dfca818bd75f4cc0d0ecc8202e689076fd8b3a0137804b12198"
+    },
+    {
+      "path": "GPQA/baselines/run_transformer_bon.py",
+      "sha256_lf": "4675eafab18bc9ca66c83223d252cf2d48467a0ef44053662bc104db04fcc658"
+    },
+    {
+      "path": "GPQA/baselines/run_transformer_bon_ablation_2_multi_signal.py",
+      "sha256_lf": "0c09d6f00f0fc9b1c193bc330c2179c29e049839c27847f756dac54d3d3cc763"
+    },
+    {
+      "path": "GPQA/baselines/transformer_bon_adapter.py",
+      "sha256_lf": "767622b1a5687009c32fd593571e41bdc048aa84fb8a6194b1d4895bb1d81e7c"
+    },
+    {
+      "path": "LiveCodeBench/lcb_runner/runner/main.py",
+      "sha256_lf": "ff9ddd81f6e3bf20b54b2a552ff331bb3f1f41500be87ba5a70d0a2acc018df7"
+    },
+    {
+      "path": "LiveCodeBench/lcb_runner/runner/parser.py",
+      "sha256_lf": "d3cb0412948364cf8853aa7393137472d9f009b663109039d0aa76499466b745"
+    },
+    {
+      "path": "NaturalPlan/bon_runner_calendar.py",
+      "sha256_lf": "02a62e9298b7e78fd527f83246fb26b2a7dd62f318700a9e21086d50c9d7de6a"
+    },
+    {
+      "path": "NaturalPlan/bon_runner_meeting.py",
+      "sha256_lf": "a81efb1d193089ec074aa5e86f7e868f6ac389c707e7e4c56e5452f80a1c271f"
+    },
+    {
+      "path": "NaturalPlan/bon_runner_trip.py",
+      "sha256_lf": "bdefd1eb9b43fde111ccc6e60a929810dc947a30ecabdbb7b6f4d06ab4e87d7f"
+    },
+    {
+      "path": "NaturalPlan/evaluate_calendar_scheduling.py",
+      "sha256_lf": "aaf407ef4b21fec93054dc45e68d4ee762c7d6b083108834e56417a6f4c0a14e"
+    },
+    {
+      "path": "NaturalPlan/evaluate_meeting_planning.py",
+      "sha256_lf": "6663ba2c57a70398e0fe306aaae1ba91f13eda7ea9caddb8d63b9a1477a394cc"
+    },
+    {
+      "path": "NaturalPlan/evaluate_trip_planning.py",
+      "sha256_lf": "931a547c01f9e0818726295d6f7989c4f5358ea223f8ec0a990b603fa7ca3bcd"
+    },
+    {
+      "path": "NaturalPlan/run_transformer_bon_ablation_2_multi_signal.py",
+      "sha256_lf": "e7358fb36e6309985c0617a583e0a0734de25fa73227c1012c1362bf202c40a7"
+    },
+    {
+      "path": "README.md",
+      "sha256_lf": "ed9cc0161b33b2fae16e8b6bc71a5da7bbf2fcb0f60f6b879a5e17a7388be955"
+    },
+    {
+      "path": "ablation/__init__.py",
+      "sha256_lf": "9966fab4f720de111c6e3e5db357141f78fe92e84f4a4c1f3db47993f9ab96b1"
+    },
+    {
+      "path": "ablation/ablation_2/1_forward_token_multi_signal.py",
+      "sha256_lf": "590e6df0709e349e466ced1ec510725cf9249dcca5ca1479122db8d79617df1c"
+    },
+    {
+      "path": "ablation/ablation_2/2_train_token_prob_parallel_cv.py",
+      "sha256_lf": "a89ee0744333f83409707a4ddd542633a7bd72fd186a2a3175689e6fe7b6aa5b"
+    },
+    {
+      "path": "ablation/ablation_2/3_best_of_n_token_prob.py",
+      "sha256_lf": "7bdf8bd6d1e7bd8e3fd48fcd3221dc9e371a4b8886c3026216f336d08fa00bc2"
+    },
+    {
+      "path": "ablation/ablation_2/__init__.py",
+      "sha256_lf": "c3a21016b79271c673738a391af9f32ea951176965b31e820b3d7f7b2da0d857"
+    },
+    {
+      "path": "ablation/ablation_2/attention.py",
+      "sha256_lf": "f6413408d477a42c797b87849d736a9643b4a83e0d133921da39a1e12c326f44"
+    },
+    {
+      "path": "ablation/ablation_2/parallel_cv.py",
+      "sha256_lf": "f327b89254192a58f77f119648746df39d131be84414ba18222ffa78906d21dd"
+    },
+    {
+      "path": "ablation/ablation_2/run_prob_32gpu.py",
+      "sha256_lf": "46c578a0ddff49862ea849619c445a67603b898909dd03b6f815e2f5040320a1"
+    },
+    {
+      "path": "ablation/ablation_2/schema.py",
+      "sha256_lf": "e8fc4e7972a5e5c077a10063f075a48e31055c943099dca031af9ff6447ceae4"
+    },
+    {
+      "path": "ablation/ablation_2/signals.py",
+      "sha256_lf": "013fc7a56d38d883adcbd283dec4477bf316d24609c281bfb02858c4c7ab5254"
+    },
+    {
+      "path": "ablation/ablation_2/training.py",
+      "sha256_lf": "8573214288eed216c7bcc9eedcf5e4b6c0e894bf60e24b59e6fc7ebe80186347"
+    },
+    {
+      "path": "ablation/ablation_2/transformer_bon_ablation_2/__init__.py",
+      "sha256_lf": "73dee85002b8e2147143056d0d27a1b6826cf2ae80bd5352e5fea33a1e46af88"
+    },
+    {
+      "path": "ablation/ablation_2/transformer_bon_ablation_2/cli.py",
+      "sha256_lf": "27ee02052657df56a61e3c43297976fa0b8f492559f49d76d1111eef560b11be"
+    },
+    {
+      "path": "ablation/ablation_2/transformer_bon_ablation_2/legacy_multi.py",
+      "sha256_lf": "78775f712a79d05c3e34a043e341ccebadf70029f018f02c29979a6d658c1cc9"
+    },
+    {
+      "path": "ablation/ablation_2/transformer_bon_ablation_2/legacy_prob.py",
+      "sha256_lf": "f8182c8a4ef8e9ff42a711684cb41e5ba5463b4eb80373fa175a7cc0472d47df"
+    },
+    {
+      "path": "ablation/ablation_2/transformer_bon_ablation_2/runtime_hooks.py",
+      "sha256_lf": "9fd38bacf0024f0c14ff033903df13b2e65d98a9f5d8fc319351da9293a5f3fd"
+    },
+    {
+      "path": "ablation/ablation_2/transformer_bon_ablation_2/runtime_multi.py",
+      "sha256_lf": "5e9c45353454357ea6dc35bb7907c25138c4f4f428c6190add35ea7c5c8d19f0"
+    },
+    {
+      "path": "ablation/ablation_2/transformer_bon_ablation_2/runtime_prob.py",
+      "sha256_lf": "535e042079b7ec805f7f775f059dcabc6c2eeb81850dc288f0613feb34b5769a"
+    },
+    {
+      "path": "ablation/ablation_2/transformer_bon_ablation_2/service.py",
+      "sha256_lf": "e6c7b7525eea1238c75e1c77cf6fc7267ded4a4ed8007bfc6e1cb027509af102"
+    },
+    {
+      "path": "ablation/ablation_4/1_train_transformer_without_conf.py",
+      "sha256_lf": "bc8173983f8ee38d4fa8e148e73f7266a34a1181b1878c8401a1837cbf603ad9"
+    },
+    {
+      "path": "ablation/ablation_4/1_train_transformer_without_local_conf_slope.py",
+      "sha256_lf": "79d6df998105f2f1dd162b1124164604b08b1cecb084c9e0e0ac0a6c8fddb810"
+    },
+    {
+      "path": "ablation/ablation_4/1_train_transformer_without_local_conf_std.py",
+      "sha256_lf": "e8aa7e2e637b76fb217a95b95447970f959074b3112cc45c9d4f8e598c474abd"
+    },
+    {
+      "path": "ablation/ablation_4/1_train_transformer_without_normalized_position.py",
+      "sha256_lf": "5faa95018fdc53944cd3d16e79ffe1bb06dae97d1136a70a9c58967447ffb941"
+    },
+    {
+      "path": "ablation/ablation_4/3_best_of_n_feature_ablation.py",
+      "sha256_lf": "4ce66bde850a22738c29c62472f7603a3850d1519abb00555348cbca49d6dc65"
+    },
+    {
+      "path": "ablation/ablation_4/__init__.py",
+      "sha256_lf": "3d6d6c4a3270f8e9795e275f435fde8afe50843e5de0babe7476b6630dc71a59"
+    },
+    {
+      "path": "ablation/ablation_4/eval_feature_ablation.sh",
+      "sha256_lf": "6a000bfcc2848940d922112ae426dff85c45aeb584799022076b446622587e72"
+    },
+    {
+      "path": "ablation/ablation_4/required_files.json",
+      "sha256_lf": "12066150efbc877d8c2b7ae0d605b1c6561a817ea21e3883e8a7ec186403baf9"
+    },
+    {
+      "path": "ablation/ablation_4/run_feature_ablation.py",
+      "sha256_lf": "59159ef9e5804d109639f36f4a74babc27ff4eb33c9357751398e9426f42ea8b"
+    },
+    {
+      "path": "ablation/ablation_4/run_feature_ablation_12_0.8_8192_40960_32gpu.sh",
+      "sha256_lf": "9652c87fe0a4d49c5f4c5967805e21f587a7a23993ee1ba724869f63a812e8ef"
+    },
+    {
+      "path": "ablation/ablation_4/runtime.py",
+      "sha256_lf": "04e7701fbfa4cd344a5a2028cd61390a66473a6d34b726ca72d8ec20042658e6"
+    },
+    {
+      "path": "ablation/ablation_4/train_feature_ablation.sh",
+      "sha256_lf": "68dc3c0d1d7857596cb0d3bb91f88ffd61687b250412456895de7f4e67852cf7"
+    },
+    {
+      "path": "build_data/7_forward_multi_signal_time_series_based_on_existing_phases_vllm_qwen.py",
+      "sha256_lf": "6521e7bd451a6fdf32e0c0cc9e952aba6f02473b45e4bb7e47aab562b587a6af"
+    },
+    {
+      "path": "deepscaler/__init__.py",
+      "sha256_lf": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    {
+      "path": "deepscaler/rewards/__init__.py",
+      "sha256_lf": "ced614c4632940ecad45b76b8fa40e1f0645026caf1ab887d3005a7fea8c02b6"
+    },
+    {
+      "path": "deepscaler/rewards/math_utils/__init__.py",
+      "sha256_lf": "8f64a90db27b1b34e3c628f39f89e6ceba3a6ce19003a45c64cf34ff2b72f519"
+    },
+    {
+      "path": "deepscaler/rewards/math_utils/utils.py",
+      "sha256_lf": "9bdc85ecb9c9255c387c04df5ae2d9a858a44d169418f05c262b78d2c33c963b"
+    },
+    {
+      "path": "deepscaler/rewards/reward_types.py",
+      "sha256_lf": "55d14b4d26080a9c508c2492713e4c4375a30b7c4d696d52da84b9e3d215e155"
+    },
+    {
+      "path": "requirements.txt",
+      "sha256_lf": "e203bed523d8dd3b7e82cde1b705b882f058385b83029f620ce908a4c6b304fa"
+    },
+    {
+      "path": "scripts/1_train_transformer_predict_hard_phase_correctness_on_multi_dim_multi_source_trajectories_with_hybrid_loss_kford_binary_classification_head.py",
+      "sha256_lf": "ce32662ff4b4e5b8609a3278dc4061b32a34a87bd65fc50856368f3f9a1a15db"
+    },
+    {
+      "path": "scripts/1_train_transformer_predict_hard_phase_correctness_on_multi_dim_multi_source_trajectories_with_hybrid_loss_kford_scalar_value_head.py",
+      "sha256_lf": "42e453e20d3389da6122dc3729c74541136d04973404755d6e8563da93b3befd"
+    },
+    {
+      "path": "scripts/1_train_transformer_regress_phase_correctness_on_multi_dim_multi_source_trajectories_with_hybrid_loss_kford_dpfold.py",
+      "sha256_lf": "1e25a30de833fb5a6cb07e667d2960000f74ad3cd56a39050983565af27d14a2"
+    },
+    {
+      "path": "scripts/1_train_transformer_regress_phase_correctness_on_multi_dim_multi_source_trajectories_with_hybrid_loss_kford_tp.py",
+      "sha256_lf": "cc8997504ccee6ab303e0ec172f302631a88cdfc703468a0dd2b1deb7ceb5a13"
+    },
+    {
+      "path": "scripts/1_train_transformer_regress_pure_mse.py",
+      "sha256_lf": "45126dc9ad0cb04224e6f504f9e8e8fef6a6b11bbb5bef8be29e2f80bb272a85"
+    },
+    {
+      "path": "scripts/1_train_transformer_scalar_pure_bce.py",
+      "sha256_lf": "d9d09952596cc412b0a22139b0358c8dbfbd0b306cc965e20b4b7d16287ac899"
+    },
+    {
+      "path": "scripts/3_best_of_n_pure_loss.py",
+      "sha256_lf": "438c5ebc12306c8ccb9a6d5c000f4e83fe1fa8bbbe5c898b63135b6ccc56afb7"
+    },
+    {
+      "path": "scripts/3_best_of_n_via_phases_scores.py",
+      "sha256_lf": "d3f911dbb1fae498adcd65290f749d789eddff40adb637ed330571929c3f0ca8"
+    },
+    {
+      "path": "scripts/3_best_of_n_via_phases_scores_qwen.py",
+      "sha256_lf": "f2605370dc535278372d0b0fbcdc2a5df0e2871fe4c1c42e28102006f4f090bf"
+    },
+    {
+      "path": "scripts/3_best_of_n_via_phases_scores_qwen_sampled.py",
+      "sha256_lf": "c29870bf910ee98232625e86332f9a2c131c5e24ee0143b2cf5dee50fc6deb6c"
+    },
+    {
+      "path": "scripts/3_best_of_n_via_phases_scores_qwen_vllm_multi_signal.py",
+      "sha256_lf": "9c2124867e80e2c521ba6a5b27167308283b9a3360aabd1cf9ef3a67b291ae13"
+    },
+    {
+      "path": "scripts/3_best_of_n_via_steps_scores_qwen.py",
+      "sha256_lf": "28a34c7f20a23be6bd7acc6210f98fc7e1c9aa880c74e043853be56ffee906bb"
+    },
+    {
+      "path": "scripts/__init__.py",
+      "sha256_lf": "eada6b372bc94fddf27232eb63fdaed941e9cdbafd8807b01c2137967aa4a20a"
+    },
+    {
+      "path": "scripts/bash/run_1_7_5_and_3_3_dynamic.sh",
+      "sha256_lf": "e58b7f43fa942ae9d6721eb3860c078313b7068371c9081141d9c5908a093f07"
+    },
+    {
+      "path": "scripts/bash/run_1_7_5_pure_losses.sh",
+      "sha256_lf": "e900c154bee9e805e5a1ac03f43c5762ae7a4fd1085a66115103546a18dbcd62"
+    },
+    {
+      "path": "scripts/bash/test_5000_12_0.8_40960_regress_pure_mse.sh",
+      "sha256_lf": "3ecd9329883c30e2366ae9121cd1a536d62dba858f91d81c3c594f581ec35070"
+    },
+    {
+      "path": "scripts/bash/test_5000_12_0.8_40960_scalar_head.sh",
+      "sha256_lf": "42fba041655bb4ff01851d726d42147156001400a95e086e3f55df3b33b0ff56"
+    },
+    {
+      "path": "scripts/bash/test_5000_12_0.8_40960_scalar_pure_bce.sh",
+      "sha256_lf": "be270a59223f5ab1c8f3f2196950b73a06120ce1ff25f5111acb4768d31704f6"
+    },
+    {
+      "path": "scripts/bash/train_5000_12_0.8_a0.5_p0.5.sh",
+      "sha256_lf": "4254caf1f12b1ff4ac2db2da9062a192c719ddd26ef9d34cbbb7294d9a30664b"
+    },
+    {
+      "path": "scripts/bash/train_5000_12_0.8_regress_pure_mse.sh",
+      "sha256_lf": "706caea967c71a8e11eba2c5dd636f5e84f10721cb6e417dec5ee82d0a1dbf67"
+    },
+    {
+      "path": "scripts/bash/train_5000_12_0.8_scalar_head.sh",
+      "sha256_lf": "114d4d473fbc43495d44c5bfe9bdb98f2f7d57bf43187708a4f2d149173ceb0f"
+    },
+    {
+      "path": "scripts/bash/train_5000_12_0.8_scalar_pure_bce.sh",
+      "sha256_lf": "ff2f230e101c3dec0b314e2c90ec3ed36be6d2f8a6fd85bb764e682c3f4537cf"
+    },
+    {
+      "path": "scripts/gpu_task_pool.py",
+      "sha256_lf": "f06d78f113f646f5f14cc05423ed6aa82b95708763aa4f165e0f334c9deaaf9c"
+    },
+    {
+      "path": "scripts/gpu_training_dispatch.py",
+      "sha256_lf": "91513a66cb5845c5a572da1177668e2231d3c47f470d8f44619961fe57f40282"
+    },
+    {
+      "path": "scripts/run_loss_only_with_ablation4.py",
+      "sha256_lf": "79a4adbcdf4ebc80cd814cc41ffc929d13f20417717607cd54014c3328414a12"
+    },
+    {
+      "path": "scripts/run_phase_count_ablation.py",
+      "sha256_lf": "6b0414564ec680fc96b1c6f28d268e0cddd169fc32893d1773e5269b92fdb2c9"
+    },
+    {
+      "path": "scripts/transformer_bon/__init__.py",
+      "sha256_lf": "c332461beff3707748320d9f3b96ebd323ccd400950220f6259b7b49f80e4076"
+    },
+    {
+      "path": "scripts/transformer_bon/adapters/__init__.py",
+      "sha256_lf": "d968d26571fd3927c5d0b06e78803a80d4ee26a3e2bce33ca70bd8bac04bd1b3"
+    },
+    {
+      "path": "scripts/transformer_bon/adapters/aime.py",
+      "sha256_lf": "b13a0bd10be8e170504640c6eeee1df5455463434ec9fe5c0b0f637e85cd9d7a"
+    },
+    {
+      "path": "scripts/transformer_bon/adapters/base.py",
+      "sha256_lf": "76426cd798619eb0a2f9632905d0e23ec328a4cf5c14e3c64b10b241424053ff"
+    },
+    {
+      "path": "scripts/transformer_bon/adapters/field_mapped.py",
+      "sha256_lf": "b526e28a0ec2857a2c3bb25412dfcf45a8b49988d42635b75dcc39b350e9b8f1"
+    },
+    {
+      "path": "scripts/transformer_bon/adapters/gpqa.py",
+      "sha256_lf": "1d0b4b359c510b7c6ed60d516a3df0b49103142b60b72daf5feb81f3bbe1c5fe"
+    },
+    {
+      "path": "scripts/transformer_bon/adapters/registry.py",
+      "sha256_lf": "6c7e84ba12c0cf4f77375e16bb250737fa2faef2abd89aa203d930b64abb2161"
+    },
+    {
+      "path": "scripts/transformer_bon/cache_only_runtime.py",
+      "sha256_lf": "d19f681a3784b042a744e82ee3a135a0083edea646fafa696d4cd4194eb7be3d"
+    },
+    {
+      "path": "scripts/transformer_bon/cli.py",
+      "sha256_lf": "54d43fda741256bc0a4d6ec2a7507aa50ed51a47b9523b9aa47af735ca5acac5"
+    },
+    {
+      "path": "scripts/transformer_bon/engine.py",
+      "sha256_lf": "677477e212783da024ec6775f75abdbbda24078968afc66fc0b201028933a502"
+    },
+    {
+      "path": "scripts/transformer_bon/entropy_cache.py",
+      "sha256_lf": "7064924fde6ceb223a0d4a2d07a79631b69b05f40cadc9798b6bc00b8d7709e7"
+    },
+    {
+      "path": "scripts/transformer_bon/entropy_index.py",
+      "sha256_lf": "55d5b04299c7952e9bedfaf530d29f0d18dbe24943e8ee0848e5102f916cfc00"
+    },
+    {
+      "path": "scripts/transformer_bon/errors.py",
+      "sha256_lf": "fd63322e4d20c1d41af46daab7b71d0b35ad02a30a1da6b58cd7f17ff0aa5075"
+    },
+    {
+      "path": "scripts/transformer_bon/generation_prefix.py",
+      "sha256_lf": "8b3d7bda8d69306143e5873b6fb3b5f9407e6605b45eae151f36a498ad5541dc"
+    },
+    {
+      "path": "scripts/transformer_bon/gpu_phases.py",
+      "sha256_lf": "d47ee8e0c9da5ca5984532f05a822f5a83d4ad4a651368bc262fa47d5a0d4708"
+    },
+    {
+      "path": "scripts/transformer_bon/json_codec.py",
+      "sha256_lf": "f74041ee9c5f97fe6d1aa31cf7c941ad8dde7c1e1d106c7dac0a085b54253ad1"
+    },
+    {
+      "path": "scripts/transformer_bon/json_codec_worker.py",
+      "sha256_lf": "3f21ad623e5bf64daa28738aa5d70283f67f9b93bf13545eaf160f82e507168b"
+    },
+    {
+      "path": "scripts/transformer_bon/legacy.py",
+      "sha256_lf": "84f1b0b3ff58c4c072ee5b9035ab545b5fd5e490ad036bd69794266279c4f8af"
+    },
+    {
+      "path": "scripts/transformer_bon/models.py",
+      "sha256_lf": "620fdfcbec312a6b6f2268a122e1f2263c61bab769017624523d5f906ebefa14"
+    },
+    {
+      "path": "scripts/transformer_bon/naturalplan_records.py",
+      "sha256_lf": "0d4c32766273bc441a9fd3019059ef31497aee37f032813e2b0541fd1e767d09"
+    },
+    {
+      "path": "scripts/transformer_bon/ordered_pipeline.py",
+      "sha256_lf": "391df001b967b0f04ad2bfc4f1304c56aacd926a63385e269bcf52aa5e3095eb"
+    },
+    {
+      "path": "scripts/transformer_bon/parallel.py",
+      "sha256_lf": "845a50a77d44b50bfb8ee1dc3e9c96a80824edf1720bb22237e37d8cc87cd9b8"
+    },
+    {
+      "path": "scripts/transformer_bon/phase_parallel.py",
+      "sha256_lf": "4a5e51bc099763f15e6ef00a6e774c7754629d7e94f1cdb3912ec702b00f9b0c"
+    },
+    {
+      "path": "scripts/transformer_bon/phase_structure.py",
+      "sha256_lf": "751db707e6a4a1dd227cf977efb216f19baca14479a7ece6cd2a08b0f2368122"
+    },
+    {
+      "path": "scripts/transformer_bon/phase_worker.py",
+      "sha256_lf": "4a7ad4543241e17885a34d049174d776279ae80efdef3011ff0d582ab322c101"
+    },
+    {
+      "path": "scripts/transformer_bon/phases.py",
+      "sha256_lf": "40feef18dca2840b710763b44442f804348ee98a0dd731555bb7db36781f11fb"
+    },
+    {
+      "path": "scripts/transformer_bon/prepared_cache.py",
+      "sha256_lf": "284ec3fb023e902954a4fa06c39be471787e5e03b206355dfaff3e1044001a9e"
+    },
+    {
+      "path": "scripts/transformer_bon/prepared_index.py",
+      "sha256_lf": "970816d0b131c8f49655464bf2f5294bbdd9fb5718505aadfd214f72c2d78892"
+    },
+    {
+      "path": "scripts/transformer_bon/prm.py",
+      "sha256_lf": "c3ba7aa1b7d42be720b542ac934493983bca5a65e73d4dad8f87014fcd5398f6"
+    },
+    {
+      "path": "scripts/transformer_bon/prm_attention.py",
+      "sha256_lf": "e8b8d306055d3b31168a5230c2d4c0a2477404b077babf5406a43287bf5d1abc"
+    },
+    {
+      "path": "scripts/transformer_bon/prm_checkpoint.py",
+      "sha256_lf": "cb8a13f75f9fbc707ce48336d8563796ce8b26f1a18e371d1d865ba19546b973"
+    },
+    {
+      "path": "scripts/transformer_bon/prm_lengths.py",
+      "sha256_lf": "c22ee324347d69ca4e6bbd745996cd27fc909de6f194e4efb289a8d89b1dae5d"
+    },
+    {
+      "path": "scripts/transformer_bon/prm_prefetch.py",
+      "sha256_lf": "dfd8d9a9e3fbfb654b0495cfb33e522f08435fd2351a5fe9bf866143fc802d9f"
+    },
+    {
+      "path": "scripts/transformer_bon/prm_recovery.py",
+      "sha256_lf": "74fc92782118cab6c9c2ab149a34bd0ed42378d1dab5334f843c8a73cf10225b"
+    },
+    {
+      "path": "scripts/transformer_bon/prms/__init__.py",
+      "sha256_lf": "20a72e280458923e2c581ab87ac32e7fff5577d9e728e3caa5046c74f248d68d"
+    },
+    {
+      "path": "scripts/transformer_bon/prms/fover.py",
+      "sha256_lf": "5ea2f6e231e960d030f5c698927a53478c17dc94ba2efb0b4d407659bd8cc8c2"
+    },
+    {
+      "path": "scripts/transformer_bon/prms/math_shepherd.py",
+      "sha256_lf": "8ee9678b9a1a95ad18bba0d207e69b331ef86adc37ce24892cb7765b4f175136"
+    },
+    {
+      "path": "scripts/transformer_bon/prms/qwen_math.py",
+      "sha256_lf": "9ade8a6a6ac832f66e600035f2933e5959c612d4b04a19e4f207540328d43509"
+    },
+    {
+      "path": "scripts/transformer_bon/prms/registry.py",
+      "sha256_lf": "e163c0e832f86239575e67bf07a85ce22b8b3570319b85139c8d0d0a36d8c304"
+    },
+    {
+      "path": "scripts/transformer_bon/prms/rlhflow_deepseek.py",
+      "sha256_lf": "07a710a9b8374a512c300c76ba3b27e2ac42c8ac2acbee08217bd663d43e717f"
+    },
+    {
+      "path": "scripts/transformer_bon/prms/rlhflow_mistral.py",
+      "sha256_lf": "4988235c10470dc3e014cce668e630803275aa071cd48615d12be520dfc33a68"
+    },
+    {
+      "path": "scripts/transformer_bon/prms/versa.py",
+      "sha256_lf": "f1135f76df4ee5c4a1b0b07c9d1f679f90205648660bd47e25fb696a7ebef877"
+    },
+    {
+      "path": "scripts/transformer_bon/progress.py",
+      "sha256_lf": "75525077abf03e271abaf4014497ec2c6470c8b8ed72b0791977051111aed09b"
+    },
+    {
+      "path": "scripts/transformer_bon/record_index.py",
+      "sha256_lf": "5fd7b8fd836576ccda193d85a73bff43e3f9741385d5187cc2f0ff0a216ddc8c"
+    },
+    {
+      "path": "scripts/transformer_bon/records.py",
+      "sha256_lf": "add2fc6e7c365eb522b073e7b0ca9f5e6b110fb85455b7c3e18e8887c1ce73fc"
+    },
+    {
+      "path": "scripts/transformer_bon/scoring_profile.py",
+      "sha256_lf": "ee9d12c2e1fe9830e65e7c2b54b65fc8822fe2f427434ce0c4035e605e37c974"
+    },
+    {
+      "path": "scripts/transformer_bon/standalone_prm.py",
+      "sha256_lf": "be91c489d2b35598c692bab5ca8f3e883c81d101c10103caba744701204f6d01"
+    },
+    {
+      "path": "scripts/transformer_bon/standalone_prm_lengths.py",
+      "sha256_lf": "62baf5ec19701a6457f13185215e8ed1e4170cbd1a50a23985314f4253ef9e6e"
+    },
+    {
+      "path": "scripts/transformer_bon/step_entry.py",
+      "sha256_lf": "c497bb80f4618d5cddc763f2a58b5f7fcbeaa4c75654f7532195722701874b15"
+    },
+    {
+      "path": "scripts/transformer_bon/step_prm.py",
+      "sha256_lf": "0173987433eb4b4596cd0c2e66f507f12900586b42c8cfd434005ccd12001d8c"
+    },
+    {
+      "path": "scripts/transformer_bon/step_transformer.py",
+      "sha256_lf": "8972b2b48f0b875736728067fb3b66e52441afcc630f34edf71b71a3039aea18"
+    },
+    {
+      "path": "scripts/transformer_bon/templates.py",
+      "sha256_lf": "7035d6c9560631e59e0b7cae7b5ffc86faeb2052c9c507a786c8053af826b763"
+    },
+    {
+      "path": "scripts/transformer_bon/test_json_codec.py",
+      "sha256_lf": "08fac39b01630e4ac2d1397c8f7ab5a84d333fb6bdef6428a253e603a1f2cd1d"
+    },
+    {
+      "path": "scripts/transformer_bon/test_step_mode.py",
+      "sha256_lf": "5c75e5fbdc6104dd46961055c88e85cfad26a41de41f3723d4d9adcbdbc9c845"
+    },
+    {
+      "path": "scripts/transformer_bon/test_value_parallel.py",
+      "sha256_lf": "63a9438810948c53ec3856a9d5483676ddec0290a4625c6784d7e882f66f7208"
+    },
+    {
+      "path": "scripts/transformer_bon/test_value_throughput.py",
+      "sha256_lf": "c24b44d4adb09cff01fb567237e91b773edac6c3bdbb4b255990c8c6cc73134f"
+    },
+    {
+      "path": "scripts/transformer_bon/value_features.py",
+      "sha256_lf": "c415f6baa9d7ba1c7d9ad3ae98a1a7416d0c24e0ba7e1b56eac7e0d99f566131"
+    },
+    {
+      "path": "scripts/transformer_bon/value_parallel.py",
+      "sha256_lf": "76f5114e6d7a5188750deea883ab11b67bc96649b00584baa6d47095895ba2e5"
+    },
+    {
+      "path": "scripts/transformer_bon_multi_signal/__init__.py",
+      "sha256_lf": "c8744350b13b2e408ca6b4b9c74ca0cf6c7726a82a6b9e0a8f4535db604506c8"
+    },
+    {
+      "path": "scripts/transformer_bon_multi_signal/cli.py",
+      "sha256_lf": "f3d33eefdb049d46383687541d96e300ea2e0aa218baea2137ca42578d578ea8"
+    },
+    {
+      "path": "scripts/transformer_bon_multi_signal/config.py",
+      "sha256_lf": "f6e9052c93d0060d1d5477d07bd2f906ef77a6189b327f093053e4b5ad816a23"
+    },
+    {
+      "path": "scripts/transformer_bon_multi_signal/service.py",
+      "sha256_lf": "3beafb423a91923a4c59494ec58f8cb85d1f326d76a15ca61db583ecf2287b35"
+    },
+    {
+      "path": "scripts/verify_pure_loss_sources.py",
+      "sha256_lf": "9bb8bbd80aa1db0ad4f886ecc6ada22df3ebefbc6161ad9695547bb833feb245"
+    },
+    {
+      "path": "tests/test_ablation_4_feature_removal.py",
+      "sha256_lf": "ee3aad8f49967d8ca7867d7804dc0dab7fcfea8d333fb98608e9263cd4086560"
+    },
+    {
+      "path": "tests/test_ablation_4_pipeline.py",
+      "sha256_lf": "2b13e65655ca692b75fa813e807a6a3ef0da3bbe5e5a7b509447f14632fd547d"
+    },
+    {
+      "path": "tests/test_pure_loss_dynamic.py",
+      "sha256_lf": "d19c06e5a53c647a2170d39b5fb33f28d6393c414e6e7a2f36595b9e33d73bb9"
+    },
+    {
+      "path": "tests/test_pure_loss_source_inventory.py",
+      "sha256_lf": "a5b4e2f1e829b495ce90f0aca5da3344ed4bf118e98daec2d7f2b8badd93bd4f"
+    }
+  ]
+}

@@ -1677,6 +1677,200 @@ internal_time_series/results/eval/best_of_n_prms/Qwen3-8B/{数据集名}_12_0.8/
 
 运行前再核对：训练数据为 5040 条 `12_0.8_8192`，checkpoint 与训练 `metrics.json` 来自同一组；评测使用对应任务/信号/剪枝配置，模型绝对路径和物理 GPU 号已改为本机实际值，且与其他任务不冲突。
 
+#### 1.7.5 后补实验：标量头纯BCE与回归纯MSE，和3.3共享GPU动态运行
+
+本节在1.7.2的基础上再补两组实验，检查去掉ranking训练项以后，模型预测和选择答案的效果怎样变化。两组都保留完整的四维输入：当前置信度、局部标准差、局部斜率和归一化结束位置；这里不删除输入维度。
+
+| 组标识 | 训练目标与损失 | 对照 |
+| --- | --- | --- |
+| `scalar_pure_bce` | 标量分类头输出一个logit，使用纯BCE；BCE权重1，ranking权重0。Monte Carlo正确率为0的标签转为0，非零标签转为1。 | 1.7.2的 `scalar_head`，BCE 0.8＋ranking 0.2。 |
+| `regress_pure_mse` | sigmoid输出连续正确率，使用纯绝对值MSE；MSE权重1，ranking及其余混合损失项权重0，保留原Monte Carlo软标签。 | 1.4.2第一组原始回归模型，MSE 0.8＋ranking 0.2。 |
+
+例如，同一个phase的Monte Carlo标签为0.25，在第一组中作为正类1训练，在第二组中仍以0.25作为回归目标。两组任务的标签含义不同，BCE训练损失和MSE训练损失不能直接比较高低；最终分别与各自对照比较同一批候选上的Best-of-N正确率。
+
+**本节与3.3的四维输入消融并行完成。推荐使用下文的联合动态入口，不要同时启动3.3旧的固定分卡完整Bash。** 联合入口实时核对GPU进程、显存和利用率，并为两节共用占卡记录。每折只用一张卡，空闲卡不足时先运行能够启动的fold，其余等待；评测全局一次只运行一个数据集，数据集完成后重新检查空闲卡，再启动下一个。
+
+**（1）已有数据、模型与中间结果**
+
+在1.1的Linux服务器与Python环境中运行，所有命令仍从 `internal_time_series` 仓库上一级目录执行。完整同步新增代码及已有共享代码。训练数据和评测回答已经生成，本节不重新生成回答、不重做Monte Carlo标注、不重新forward提取概率或熵。
+
+| 项目 | 默认位置与用途 |
+| --- | --- |
+| 已有5040条训练轨迹 | `internal_time_series/data/train/deepscaler_phases_12_0.8_8192/Qwen3-8B/steps_labeled_1-5040.jsonl`。两组均直接读取原始步骤概率信号。 |
+| 共同问题划分 | 1.4.2原始模型目录的 `split_manifest.json`，复用其独立测试集与五折问题分组；不重新随机分组。 |
+| 主实验目录 | `internal_time_series/results/train/phase_predict/12_0.8_8192/Qwen3-8B/Qwen3-8B_5000_12_0.8_8192_transformer_prob_multi_dim_causal_hybrid_a0.8_p0.2_l8_h12_d384_dffn1536_r0.25_1e-6_b1/`，需有根checkpoint、指标和划分清单，3.3仍从这里核对主实验设置。 |
+| Qwen3-8B与tokenizer | `/mnt/wangchenglong/models/Qwen3-8B`，可通过 `MODEL_PATH` 或 `--model_path` 修改；评测使用同一份tokenizer恢复原有步骤。 |
+| 已有评测缓存 | `internal_time_series/results/eval/best_of_n_prms/Qwen3-8B/{数据集名}_12_0.8/{缓存源目录}/`，优先读取1.4原始模型目录的缓存，也支持1.7.2所用的旧缓存目录。 |
+
+旧缓存目录名仍是：
+
+```text
+Qwen3-8B_deepscaler5000_transformer_prob_multi_dim_causal_hybrid_a0.8_p0.2_l8_h12_d384_dffn1536_5000_r0.25_1e-6_b1
+```
+
+本节评测沿用1.7.2的全部11个任务，所需缓存如下。每题必须已有8份候选，候选编号、题目、标准答案、token概率和熵须匹配。
+
+| 任务 | 源目录中需要的文件 |
+| --- | --- |
+| `aime`、`math` | `.generation_tmp.jsonl`、`.token_entropies.jsonl`。 |
+| `calendar`、`meeting`、`trip` | `.staging/.bon_generation.jsonl`、`.bon_token_entropies.jsonl`。 |
+| `gpqa_diamond`及五个BBH任务：`logical_deduction_five_objects`、`causal_judgement`、`tracking_shuffled_objects_five_objects`、`web_of_lies`、`temporal_sequences` | `.bon_generation.jsonl`、`.bon_token_entropies.jsonl`。 |
+
+只复制候选和熵，不复制旧模型评分、prepared或指标。两组共22个目标目录、44个缓存文件。新增runtime禁止补生成和大模型熵forward；缓存缺失时停止，已有本次缓存则在核对来源后继续使用。1.7.2的旧复制脚本仍只管理原来的16组，本节由新入口负责准备缓存，无需修改旧复制配置。
+
+**（2）新增代码与保留的训练设置**
+
+| 代码 | 用途与依赖 |
+| --- | --- |
+| `scripts/1_train_transformer_scalar_pure_bce.py` | 基于1.7.2的scalar训练实现，固定BCE=1、ranking=0，将原五折循环提取为独立fold函数以便分卡；保留硬标签、模型、优化器和评价定义。 |
+| `scripts/1_train_transformer_regress_pure_mse.py` | 基于原回归 `dpfold` 实现，固定绝对值MSE=1，其余损失项为0。 |
+| `scripts/gpu_training_dispatch.py` | CPU协调进程准备原数据与划分，将每个fold交给独占一张GPU的进程，按原fold顺序汇总，再在一张卡上执行原最终重训、测试和特征重要性分析。3.3四份训练代码也通过这个入口调度，无需改它们的损失或三维特征。 |
+| `scripts/gpu_task_pool.py` | 通过 `nvidia-smi` 查询实时状态，用共同占卡文件避免两个实验分到同一张卡；记录领取、等待和释放事件。 |
+| `scripts/run_loss_only_with_ablation4.py` | 联合运行、缓存准备、动态分卡与结果汇总，复用3.3的主实验参数与缓存检查函数。 |
+| `scripts/3_best_of_n_pure_loss.py`、`scripts/transformer_bon/cache_only_runtime.py` | 四维模型的数学评测入口和禁止重新生成的runtime。GPQA、BBH、NaturalPlan继续使用原评测入口，通过legacy路径选择此runtime。 |
+
+训练命令以1.7.2已有的 `train_5000_12_0.8_scalar_head.sh`、`train_5000_12_0.8_a0.5_p0.5.sh` 为模板；评测以 `test_5000_12_0.8_40960_scalar_head.sh` 的11个任务命令为模板。因此，这三份原Bash、`scripts/3_best_of_n_via_phases_scores_qwen.py`、通用预算runtime、`scripts/transformer_bon/`、GPQA、BBH和NaturalPlan均需完整同步，不能只复制新增Bash。
+
+本节与3.3的完整源码和本地依赖清单见 `scripts/pure_loss_required_files.json`，包含新增入口、原模板、共享模块与验证代码；训练数据、候选缓存和模型权重不放进源码清单。
+
+两组共同使用causal注意力、8层、12个头、内部维度384、前馈层1536、`max_len=2048`、dropout 0.25、学习率 `1e-6`、batch size 1和weight decay `1e-3`，五折按验证损失选轮数，再按原规则取最佳轮数中位数进行最终重训。其余默认值沿用对应原入口：scalar最多300轮，回归最多200轮，两者patience均为30。这里保留了1.7.2对应实现的默认轮数上限，没有为加速而增大batch size或改变损失。
+
+**（3）先查看计划，再检查已有文件**
+
+联合计划包含两组新模型与3.3四组模型，共30个fold；打印计划不启动GPU任务：
+
+```bash
+bash internal_time_series/scripts/bash/run_1_7_5_and_3_3_dynamic.sh --dry_run
+```
+
+计划中的评测GPU参数使用占位符，表示真实物理卡号与内部相对编号要等该数据集启动时才能确定。
+
+检查训练数据、主实验划分，以及本节11个任务和3.3所需缓存：
+
+```bash
+bash internal_time_series/scripts/bash/run_1_7_5_and_3_3_dynamic.sh --stage preflight
+```
+
+只检查新增两组时：
+
+```bash
+bash internal_time_series/scripts/bash/run_1_7_5_pure_losses.sh --stage preflight
+```
+
+路径变化可传 `--input_file`、`--reference_train_dir`、`--cache_root`、`--source_folder`、`--train_root`、`--eval_root`；3.3输出根目录另用 `--ablation_train_root`、`--ablation_eval_root`。后续各阶段保持相同覆盖参数。
+
+**（4）与3.3联合启动，按实时空闲情况动态分卡**
+
+确认数据齐备后，在一个终端运行：
+
+```bash
+bash internal_time_series/scripts/bash/run_1_7_5_and_3_3_dynamic.sh
+```
+
+| 实验 | fold 1～5优先使用的物理GPU | 卡不够时 |
+| --- | --- | --- |
+| 3.3删除置信度 | 0、1、2、3、4 | 在允许卡池中选择其他空闲卡，或等待。 |
+| 3.3删除标准差 | 5、6、7、8、9 | 同上。 |
+| 3.3删除斜率 | 10、11、12、13、14 | 同上。 |
+| 3.3删除结束位置 | 15、16、17、18、19 | 同上。 |
+| 1.7.5纯BCE | 20、21、22、23、24 | 优先尝试20～31中其他空闲卡，再尝试允许卡池中的其他空闲卡；每折仍只占一张卡。 |
+| 1.7.5纯MSE | 25、26、27、28、29 | 同上。 |
+
+表中是优先顺序，不是固定占卡承诺；实际分配以 `[GPU START]` 日志为准。某折结束就释放自己的卡，不必等待同组其他fold。每组五折全部完成后，最终重训与测试重新申请一张空闲卡；该组完成训练后即可排队评测，同时其他组可以继续训练，不再要求先等六组全部训练结束。
+
+默认每5秒重查一次GPU。只有没有计算进程、显存占用不超过1024MiB且利用率不超过5%的卡才可领取；已有进程即使暂时显示0%利用率，也不会被当作空闲卡。监测失败时停止，不按“全部空闲”继续。两节必须使用同一个 `--pool_dir`，默认为 `internal_time_series/results/gpu_scheduler/shared_1_7_5_3_3/`。
+
+若服务器卡数少于32张、只有部分卡允许使用，直接修改联合Bash开头的 `AVAILABLE_GPUS`，或在命令前设置。例如，只允许使用20、22、25、30号卡，并限制单项评测最多四卡：
+
+```bash
+AVAILABLE_GPUS=20,22,25,30 EVAL_MAX_GPUS=4 bash internal_time_series/scripts/bash/run_1_7_5_and_3_3_dynamic.sh
+```
+
+`EVAL_MAX_GPUS`是上限，不是必须凑齐的数量。假设某数据集开始时只有23和27号卡空闲，就用这两张卡运行；若只有一张空闲，当前TP=1仍可先运行。调度器同步重写父进程的可见卡号、worker的物理分组和评分模型的内部相对编号，不需要逐行改Python参数。
+
+**（5）评测保持TP，一次只跑一个数据集**
+
+1.7.5沿用1.7.2的11个任务，3.3仍是原来的七个任务。两组新增模型共22项评测，3.3共28项；共用评测锁，任意时刻只启动其中一个数据集任务。每个数据集完成后才释放其GPU，并为下一项重新规划。
+
+两节当前各任务TP均为1，与各自原命令相同；可用卡数量改变只改变DP份数。若任务要求的完整TP组还凑不齐，就继续等待，不能把TP自动降为1或改变模型并行方式。任务启动后不抢占新空出来的卡、不为了扩卡中断当前任务；这些卡可用于仍在等待的训练fold，或在下一项评测启动时重新分配。
+
+评测仍使用 `original`、12个目标phase、熵阈值0.8、长度上限40960、每题8份候选，比较 `N=1、2、4、8` 和 `product、min、mean、last`。不重新生成回答或计算熵，也不把旧模型分数当作新结果；各组复用原始候选与熵并重新评分。
+
+只运行新增两组完整流程：
+
+```bash
+bash internal_time_series/scripts/bash/run_1_7_5_pure_losses.sh
+```
+
+也可以分阶段或分别运行：
+
+```bash
+# 两组训练，每折独占一卡，优先从GPU 20往后排。
+bash internal_time_series/scripts/bash/run_1_7_5_pure_losses.sh --stage train
+
+# 准备两组共44个已有缓存副本。
+bash internal_time_series/scripts/bash/run_1_7_5_pure_losses.sh --stage prepare
+
+# 两组评测，逐个数据集重新检查空闲GPU。
+bash internal_time_series/scripts/bash/run_1_7_5_pure_losses.sh --stage eval
+
+# 只训练或评测其中一组。
+bash internal_time_series/scripts/bash/train_5000_12_0.8_scalar_pure_bce.sh
+bash internal_time_series/scripts/bash/train_5000_12_0.8_regress_pure_mse.sh
+bash internal_time_series/scripts/bash/test_5000_12_0.8_40960_scalar_pure_bce.sh
+bash internal_time_series/scripts/bash/test_5000_12_0.8_40960_regress_pure_mse.sh
+```
+
+若要分两个终端管理两节，一个终端运行新增两组，另一个运行同一个动态入口的3.3部分，仍需保持卡池目录一致：
+
+```bash
+bash internal_time_series/scripts/bash/run_1_7_5_and_3_3_dynamic.sh --sections ablation4
+```
+
+**不要再额外启动3.3原固定分卡的 `run_feature_ablation_12_0.8_8192_40960_32gpu.sh`。** 若旧固定任务已经在跑，先让其完成，或正常停止并确认子进程释放GPU后，再用联合入口恢复；新调度器不能控制未参与共同占卡协议的旧任务。其他用户的程序也可能在检查后启动，共享调度不能替代服务器统一资源管理，因此运行时仍要留意 `nvidia-smi` 和任务日志。
+
+**（6）结果、日志与中断恢复**
+
+两组训练分别保存在：
+
+```text
+internal_time_series/results/train/phase_predict/12_0.8_8192/Qwen3-8B/Qwen3-8B_5000_12_0.8_8192_scalar_pure_bce/
+internal_time_series/results/train/phase_predict/12_0.8_8192/Qwen3-8B/Qwen3-8B_5000_12_0.8_8192_regress_pure_mse/
+```
+
+保留原checkpoint、指标、预测CSV、曲线和特征重要性文件，并在 `metrics.json` 中记录纯损失权重。每折额外保存 `scheduled_fold_result.pt`，用于下次启动时核对数据、代码和参数并复用已完成fold；`scheduled_payload.pt`是交给worker的临时数据，成功完成后删除。
+
+评测结果保存在 `internal_time_series/results/eval/loss_only_1_7_5/Qwen3-8B/{数据集名}_12_0.8/{两组目录名}/`，继续保留各任务原生 `metrics.csv`、`metrics.json` 等产物。3.3继续使用它原来的训练和评测输出目录。
+
+单独汇总新增两组：
+
+```bash
+bash internal_time_series/scripts/bash/run_1_7_5_pure_losses.sh --stage report
+```
+
+`pure_loss_comparison/best_of_n.csv`保存两组11任务、四个N值和四种合分方式，共352行原始正确率；`accuracy_comparison.csv`分别与scalar_head和主实验回归对照比较，核对相同候选后计算“纯损失组减对照组”的百分点差；`status.json`列出缺失结果，不补成0。对照结果缺失时仍保存已有新结果，但完整比较返回错误。
+
+联合日志位于 `internal_time_series/results/eval/logs/loss_only_and_ablation4/{时间戳与进程号}/{组标识}/`，其中 `coordinator.log`记录训练分卡与最终重训，`{数据集名}.log`记录单项评测；每折详细训练输出在对应fold目录的 `scheduled_train.log`。实时占卡记录在共同 `pool_dir` 的 `gpu_*.json`，不要在任务仍运行时手动删除这些文件。
+
+即使当前所有任务都在计算、暂时没有新任务申请卡，联合入口也会每隔 `POLL_SECONDS` 刷新 `pool_dir/monitor_status.json`，记录允许卡池中的显存、利用率和计算进程。可另开终端用 `watch -n 5 nvidia-smi` 查看整机状态；这只是观察，不需要手动中断任务来扩卡。
+
+中断后重跑相同命令即可。完整组先核对设置后跳过训练；已完成fold直接复用。回归与3.3继续使用原dpfold的epoch恢复；scalar沿用原训练函数，未完成fold会从该fold开头重训，最终重训中断也会重跑，不承诺scalar的epoch级恢复。评测继续使用原resume逻辑，保留已完成候选分数。修改数据、代码或训练参数后应使用新输出目录，不绕过缓存身份检查。
+
+本节本地验证检查纯损失公式和梯度、scalar每折提取前后的数值一致性、共享占卡互斥、卡不足时排队、TP保留和命令生成。模拟GPU状态与小样本CPU测试不能证明目标服务器的实际利用率、显存或耗时；正式30折并行和50项评测需以服务器日志为准。
+
+**（7）从GitHub更新，并检查代码是否齐全、版本是否匹配**
+
+在修改GPU配置前，先在仓库上一级目录运行：
+
+```bash
+git -C internal_time_series pull --ff-only origin main
+python internal_time_series/scripts/verify_pure_loss_sources.py
+```
+
+核对脚本按 `scripts/pure_loss_required_files.json` 逐项检查新增训练、动态调度、评测入口、六份Bash、原模板以及共享Python是否存在，并核对文件内容版本，不加载模型或训练库。缺文件或版本不匹配时返回错误；不要只更新Bash后直接运行。该清单同时覆盖本节与3.3共用的代码，`ablation/ablation_4/`的完整源码也一并保留。
+
+如果已经按3.3或本节说明主动修改了Bash中的可用GPU列表，内容版本检查会报告这些本地修改。此时可用 `python internal_time_series/scripts/verify_pure_loss_sources.py --paths_only` 只检查文件是否齐全，再核对自己的改动；这不替代对其他源码版本的检查。训练数据、评测候选、熵缓存、checkpoint和自动生成的 `.pyc` 不属于本次源码上传。
+
 ### 1.8 复用1.4的12_0.8中间结果进行ReProbe phase级Best-of-N评测（最新）
 
 本节沿用 1.5 的 ReProbe UHead 评测实现，读取 1.4 已经评测完成的 Qwen3-8B 回答及 `original 12/0.8` phase 边界。只处理 **aime、math、gpqa_diamond、calendar、meeting、logical_deduction_five_objects、causal_judgement** 七个数据集。所有命令从 `internal_time_series` 仓库的上一级目录运行，模型推理在 Linux GPU 服务器上进行。
@@ -2680,6 +2874,8 @@ bash internal_time_series/ablation/ablation_4/eval_feature_ablation.sh
 数学任务使用新增 `ablation/ablation_4/3_best_of_n_feature_ablation.py`；其余任务复用原GPQA、BBH、NaturalPlan入口，通过 `--bon_legacy_script_path` 或 `--legacy_script_path` 指向 `ablation/ablation_4/runtime.py`。该runtime根据各组训练指标里的三个特征名选择对应输入，并严格加载该组checkpoint和归一化参数，不改变判题、phase合分或候选选择规则。
 
 #### 3.3.5 一次运行全部流程与恢复
+
+如果与1.7.5的两组后补实验同时运行，改用 `bash internal_time_series/scripts/bash/run_1_7_5_and_3_3_dynamic.sh`。它为两节统一监测和分配GPU，按fold释放训练卡、逐个数据集调度评测；详见1.7.5。下面的3.3完整Bash仍是单独运行时的固定分卡方案，不要与联合动态入口同时启动。
 
 确认GPU `0～31`均可供本节使用后，也可以直接依次完成“检查→四组并行训练→复制缓存→四组评测→汇总”：
 
