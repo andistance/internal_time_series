@@ -1,6 +1,6 @@
 # 推理轨迹数据构造
 
-当前实验包括六个 PRM 在 `40960` 长度下的 Best-of-N 评测，以及自适应划分下不同训练方式的分析。PRM 评测流程见 1.2，自适应划分的分析实验见 1.3，5000 条 `12_0.8` 训练数据的构造、训练与评测见 1.4，ReProbe UHead 的 phase 级 Best-of-N 评测见 1.5，三组 phase 参数的 LiveCodeBench 评测见 1.6，DeltaBench 的 PRM、原始 Transformer 和多信号模型评测见 2.1，token 级与 step 级状态建模的消融实验见 3.1，token 级文本与隐藏向量的信息来源对比见 3.2，构造训练数据代码的参数说明见第 4 节，历史实验流程见 README 备份。
+当前实验包括六个 PRM 在 `40960` 长度下的 Best-of-N 评测，以及自适应划分下不同训练方式的分析。PRM 评测流程见 1.2，自适应划分的分析实验见 1.3，5000 条 `12_0.8` 训练数据的构造、训练与评测见 1.4，ReProbe UHead 的 phase 级 Best-of-N 评测见 1.5，三组 phase 参数的 LiveCodeBench 评测见 1.6，DeltaBench 的 PRM、原始 Transformer 和多信号模型评测见 2.1，token 级与 step 级状态建模的消融实验见 3.1，token 级文本与隐藏向量的信息来源对比见 3.2，Transformer 四个输入维度的逐维消融见 3.3，构造训练数据代码的参数说明见第 4 节，历史实验流程见 README 备份。
 
 ## 1. 安装、运行与使用说明
 
@@ -2517,6 +2517,237 @@ bash internal_time_series/ablation/ablation_1_tokens/run_information_12_0.8_8192
 | 更换轨迹、tokenizer、特征模型或训练设置 | 使用与新配置对应的数据、训练和评测目录；程序的一致性检查报错时，先核对差异，不直接删除校验记录继续写旧结果。 |
 
 只改变CPU压缩线程数或可用卡池，不改变隐藏向量的计算定义。默认按块校验原生向量字节，旧格式数据仍可读取；训练源数据、问题分组及监督端点也保持一致。本节本地检查验证了参数解析、GPU计划、两条Bash依赖、候选共享和无损存取，未完成目标服务器上8192/40960长度的38卡实测。实际速度、CPU等待、内存/显存、压缩率与准确率差异，以正式运行日志和结果为准。
+
+### 3.3 Transformer四个输入维度的逐维消融
+
+本节检查主实验中四个输入维度各自提供了多少额外帮助。完整模型在每个推理步骤读取当前置信度、局部置信度标准差、局部置信度斜率和归一化结束位置。本次分别删除其中一列，训练四个三维输入模型，再与1.4.2第一组四维完整模型比较。
+
+四组均复用 **Qwen3-8B、`original 12/0.8`、构造长度8192的5040条训练轨迹**，保留原回答、phase边界、Monte Carlo正确率标签和问题分组。训练超参数、损失、五折模型选择与最终重训规则沿用主实验，唯一的模型结构变化是输入投影由 `Linear(4, 384)` 改为 `Linear(3, 384)`。每组减少384个输入连接权重，后续Transformer和输出头不变。
+
+评测复用已经生成的候选回答与token熵缓存，使用 `original 12/0.8`、长度上限40960的七个任务，不重新生成回答、不重新运行大模型提取熵，也不重新构造训练数据。缓存不完整时程序停止。评测仍会从已有token和熵恢复原算法的phase边界，并用各组新checkpoint重新评分。
+
+#### 3.3.1 环境、已有数据与四组输入
+
+在1.1所述的Linux服务器和Python环境中运行，**所有命令都从 `internal_time_series` 仓库上一级目录执行**。完整同步本节新增的 `ablation/ablation_4/`，以及仓库已有的 `scripts/transformer_bon/`、主实验评测代码、GPQA、BBH和NaturalPlan代码。启动入口还复用 `scripts/run_phase_count_ablation.py` 的缓存核对函数和 `ablation/ablation_2/run_prob_32gpu.py` 的主实验参数检查，因此请完整更新仓库。
+
+本节使用的文件如下。模型、训练数据、主实验checkpoint和评测缓存需在服务器已有；更新代码不会下载或生成这些资产。
+
+| 项目 | 默认位置与用途 |
+| --- | --- |
+| 已有训练数据 | `internal_time_series/data/train/deepscaler_phases_12_0.8_8192/Qwen3-8B/steps_labeled_1-5040.jsonl`，实际5040条。 |
+| 四维主实验训练目录 | `internal_time_series/results/train/phase_predict/12_0.8_8192/Qwen3-8B/Qwen3-8B_5000_12_0.8_8192_transformer_prob_multi_dim_causal_hybrid_a0.8_p0.2_l8_h12_d384_dffn1536_r0.25_1e-6_b1/`。需有 `best_model.pt`、`metrics.json` 和 `split_manifest.json`。 |
+| 主实验可恢复配置 | 上述目录的 `resume_config.json` 若存在，会读取其中记录的训练设置；没有时，读取 `metrics.json` 并沿用原训练入口默认值。 |
+| Qwen3-8B目录 | `/mnt/wangchenglong/models/Qwen3-8B`；评测读取同一份tokenizer恢复步骤与phase，不运行生成或熵模型。 |
+| 已有评测缓存根目录 | `internal_time_series/results/eval/best_of_n_prms/Qwen3-8B/`，包含七个 `{数据集名}_12_0.8` 目录。 |
+
+四份训练代码均为独立入口，保留原 `dpfold` 训练代码的命令行参数与默认值，支持每折分卡和断点恢复。
+
+| 删除的维度 | 模型实际接收的三列，顺序如下 | 训练Python |
+| --- | --- | --- |
+| 当前置信度 `conf` | 局部标准差、局部斜率、结束位置 | `ablation/ablation_4/1_train_transformer_without_conf.py` |
+| 局部标准差 `local_conf_std` | 当前置信度、局部斜率、结束位置 | `ablation/ablation_4/1_train_transformer_without_local_conf_std.py` |
+| 局部斜率 `local_conf_slope` | 当前置信度、局部标准差、结束位置 | `ablation/ablation_4/1_train_transformer_without_local_conf_slope.py` |
+| 结束位置 `normalized_position` | 当前置信度、局部标准差、局部斜率 | `ablation/ablation_4/1_train_transformer_without_normalized_position.py` |
+
+删除某一列只改变送入模型的输入。例如，删除当前置信度时，标准差和斜率仍由原始置信度计算；删除结束位置时，Transformer内部的步骤序号正弦位置编码仍保留。CSV中的原辅助信息列也保留。因此，本节衡量的是一列在另外三列存在时的额外贡献。
+
+#### 3.3.2 先检查已有数据和运行计划
+
+先打印训练和评测命令，不加载模型、不复制文件、不启动GPU任务：
+
+```bash
+bash internal_time_series/ablation/ablation_4/run_feature_ablation_12_0.8_8192_40960_32gpu.sh --dry_run
+```
+
+再核对训练数据、主实验配置与五折划分，以及七个任务的全部候选和熵缓存：
+
+```bash
+bash internal_time_series/ablation/ablation_4/run_feature_ablation_12_0.8_8192_40960_32gpu.sh --stage preflight
+```
+
+检查要求每道评测题已有8份候选，问题、标准答案、候选编号、token概率和熵能够一一对应。默认先查找1.4.2原始配置模型目录中的缓存；没有完整的两类文件时，再查找旧缓存目录 `Qwen3-8B_deepscaler5000_transformer_prob_multi_dim_causal_hybrid_a0.8_p0.2_l8_h12_d384_dffn1536_5000_r0.25_1e-6_b1`。已有文件内容不完整或与题库不匹配时会报错，不自动更换候选或补生成。
+
+| 任务 | 每个缓存源目录中需要的文件 |
+| --- | --- |
+| `aime`、`math` | `.generation_tmp.jsonl`、`.token_entropies.jsonl` |
+| `gpqa_diamond`、`logical_deduction_five_objects`、`causal_judgement` | `.bon_generation.jsonl`、`.bon_token_entropies.jsonl` |
+| `calendar`、`meeting` | `.staging/.bon_generation.jsonl`、`.bon_token_entropies.jsonl` |
+
+路径不同时，可以在下面任一命令后使用 `--input_file`、`--reference_train_dir`、`--cache_root`、`--train_root`、`--eval_root` 覆盖。`--reference_train_dir` 指向含主实验checkpoint和指标的完整目录；`--cache_root` 指向七个数据集目录的上一级。模型目录通过 `MODEL_PATH=/实际路径/Qwen3-8B` 或 `--model_path` 修改。若缓存最后一级名称不同，使用 `--source_folder 实际缓存文件夹名`。
+
+例如，先检查另一处缓存和模型：
+
+```bash
+MODEL_PATH=/srv/models/Qwen3-8B bash internal_time_series/ablation/ablation_4/run_feature_ablation_12_0.8_8192_40960_32gpu.sh --stage preflight --cache_root /srv/results/best_of_n_prms/Qwen3-8B
+```
+
+自定义路径后，后续各阶段使用同样的覆盖参数。`preflight`只核对已有文件和配置，不测量实际GPU显存或吞吐。
+
+#### 3.3.3 四组并行五折训练：每折一张GPU
+
+训练使用物理GPU `0～19`，四组同时启动，每组五折并行，每折独占一张卡。各组五折结束后，按原代码取最佳轮数的中位数，在该组完整训练/验证数据池上重新训练一次；最终重训使用该组第一张卡。
+
+| 删除的维度 | fold 1 | fold 2 | fold 3 | fold 4 | fold 5 | 最终重训与独立测试 |
+| --- | --- | --- | --- | --- | --- | --- |
+| 当前置信度 | 0 | 1 | 2 | 3 | 4 | 0 |
+| 局部标准差 | 5 | 6 | 7 | 8 | 9 | 5 |
+| 局部斜率 | 10 | 11 | 12 | 13 | 14 | 10 |
+| 结束位置 | 15 | 16 | 17 | 18 | 19 | 15 |
+
+启动四组训练：
+
+```bash
+bash internal_time_series/ablation/ablation_4/train_feature_ablation.sh
+```
+
+等价的分阶段命令为：
+
+```bash
+bash internal_time_series/ablation/ablation_4/run_feature_ablation_12_0.8_8192_40960_32gpu.sh --stage train
+```
+
+四组使用同一份训练JSONL，并强制复用主实验 `split_manifest.json` 中的独立测试集和五折问题分组。其余主要设置为：
+
+| 参数 | 本节设置 |
+| --- | --- |
+| 模型 | `causal`，8层、12个注意力头、内部维度384、前馈层1536。 |
+| 步骤序列位置编码长度 | `max_len=2048`，与1.4.2第一组一致；这里不是大模型生成长度。 |
+| 优化 | 学习率 `1e-6`、batch size 1、dropout 0.25、weight decay `1e-3`。 |
+| 损失 | 正确率数值的MSE权重0.8，步骤间ranking权重0.2，其余混合损失项权重0。 |
+| 模型选择 | 五折验证损失选各折最佳轮数，再按原规则最终重训；各组不强制使用同一个停止轮数。 |
+| 其余参数 | 从主实验已记录的训练配置与指标继承；未记录项保留原入口默认值，包括默认最多200轮、patience 30和随机种子42。 |
+
+每个训练进程只看见分给它的五张卡，因此命令中的 `--fold_gpu_ids 0 1 2 3 4` 是该组内部编号。例如，第二组对应物理GPU `5、6、7、8、9`，最终重训内部GPU 0对应物理GPU 5。
+
+四组结果共同保存在：
+
+```text
+internal_time_series/results/train/ablation_4/12_0.8_8192/Qwen3-8B/
+```
+
+其下四个目录分别为：
+
+```text
+Qwen3-8B_5000_12_0.8_8192_transformer_without_conf/
+Qwen3-8B_5000_12_0.8_8192_transformer_without_local_conf_std/
+Qwen3-8B_5000_12_0.8_8192_transformer_without_local_conf_slope/
+Qwen3-8B_5000_12_0.8_8192_transformer_without_normalized_position/
+```
+
+每个目录保留原来的 `fold_1/`～`fold_5/`、`best_model.pt`、`metrics.json`、`test_predictions.csv`、`feature_importance.csv`、曲线和恢复状态文件。后续Best-of-N加载各组根目录最终重训的checkpoint，不分别评测五个fold。
+
+当前使用固定分卡，不是动态任务队列。五折训练最多同时使用20张卡，GPU `20～31`在这一阶段没有安排任务；某折先结束后，其GPU不会自动接手其他任务。各组可以独立进入自己的最终重训，但完整入口仍等待四组训练、测试全部完成后才开始Best-of-N评测。若四组都处于最终重训阶段，主要计算卡为GPU `0、5、10、15`。
+
+#### 3.3.4 复用已有候选，使用GPU 0～31评测
+
+四组训练完成后，先把相同候选和熵缓存复制到各组独立评测目录：
+
+```bash
+bash internal_time_series/ablation/ablation_4/run_feature_ablation_12_0.8_8192_40960_32gpu.sh --stage prepare
+```
+
+默认共28个评测目录、56个缓存文件。这里只复制候选与熵，不复制旧模型的分数和指标；复制前检查磁盘容量，已有本次缓存会核对来源后保留。原文件始终保留在源目录。
+
+然后开始评测：
+
+```bash
+bash internal_time_series/ablation/ablation_4/eval_feature_ablation.sh
+```
+
+评测入口本身也会完成缓存核对和复制，因此无需重复手动准备。四个模型按“删除当前置信度、删除标准差、删除斜率、删除结束位置”的顺序运行；每组同时评测七个任务，全部成功后才启动下一组。每组使用物理GPU `0～31`：
+
+| 任务 | 物理GPU | DP份数 | TP |
+| --- | --- | --- | --- |
+| AIME | 0～1 | 2 | 1 |
+| MATH | 2～11 | 10 | 1 |
+| GPQA Diamond | 12～15 | 4 | 1 |
+| calendar | 16～19 | 4 | 1 |
+| meeting | 20～25 | 6 | 1 |
+| logical_deduction_five_objects | 26～28 | 3 | 1 |
+| causal_judgement | 29～31 | 3 | 1 |
+
+各任务TP均沿用主实验的1，单卡复制评分模型以分摊候选打分，不将多个GPU合成一个更大的评分模型。每卡评分batch上限128，其余生成侧参数仅用于读取和核对既有缓存；新增runtime禁止补生成和大模型熵计算。
+
+| 评测项目 | 本节设置 |
+| --- | --- |
+| 候选模型与数量 | 已有Qwen3-8B thinking回答，每题8份。 |
+| 划分 | `original`，目标12个phase，熵阈值0.8。 |
+| 长度 | 沿用主实验的 `max_tokens=40960`、`max_model_len=40960`。 |
+| Best-of-N | `N=1、2、4、8`。 |
+| 阶段分数汇总 | 保留 `product、min、mean、last` 四种方式，各组逐项比较。 |
+| 判题 | 数学、GPQA、BBH和NaturalPlan分别沿用原入口的答案解析、判题和指标格式。 |
+
+数学任务使用新增 `ablation/ablation_4/3_best_of_n_feature_ablation.py`；其余任务复用原GPQA、BBH、NaturalPlan入口，通过 `--bon_legacy_script_path` 或 `--legacy_script_path` 指向 `ablation/ablation_4/runtime.py`。该runtime根据各组训练指标里的三个特征名选择对应输入，并严格加载该组checkpoint和归一化参数，不改变判题、phase合分或候选选择规则。
+
+#### 3.3.5 一次运行全部流程与恢复
+
+确认GPU `0～31`均可供本节使用后，也可以直接依次完成“检查→四组并行训练→复制缓存→四组评测→汇总”：
+
+```bash
+bash internal_time_series/ablation/ablation_4/run_feature_ablation_12_0.8_8192_40960_32gpu.sh
+```
+
+训练全部完成后才进入评测，因此不会让评测任务与尚未结束的训练争用GPU。四组训练中的任何一组失败，入口会停止同批其他训练任务并返回错误；评测中任何任务失败，也会停止该组其余任务，保留已写出的恢复状态和结果。
+
+中断后重跑同一命令即可。已有完整checkpoint和指标的训练组在核对维度、超参数和问题划分后跳过；未完成的组自动传入原训练代码的 `--resume`，复用已完成fold并继续epoch或最终重训。评测继续使用原入口的resume行为，保留已完成的候选分数。
+
+只运行其中一组时，使用 `--variants` 指定删除的特征名；GPU编号仍按3.3.3和3.3.4的固定表分配，不把后面的组重新排到GPU 0。例如：
+
+```bash
+bash internal_time_series/ablation/ablation_4/train_feature_ablation.sh --variants local_conf_std
+bash internal_time_series/ablation/ablation_4/eval_feature_ablation.sh --variants local_conf_std
+```
+
+只评测一个任务时，可以在评测命令末尾加 `--tasks aime` 等参数。更换训练数据、划分清单、模型或缓存来源时，使用对应的新训练和评测输出目录，避免将不同实验的恢复状态混用。
+
+#### 3.3.6 结果、对照汇总与日志
+
+各任务的原生结果保存在：
+
+```text
+internal_time_series/results/eval/ablation_4/Qwen3-8B/{数据集名}_12_0.8/{对应三维模型目录名}/
+```
+
+查看目录中的 `metrics.csv`；GPQA和BBH等任务还会保留自己的 `metrics.json` 及其他原有产物。全部评测后自动汇总，也可单独执行：
+
+```bash
+bash internal_time_series/ablation/ablation_4/run_feature_ablation_12_0.8_8192_40960_32gpu.sh --stage report
+```
+
+汇总目录为：
+
+```text
+internal_time_series/results/eval/ablation_4/Qwen3-8B/feature_ablation_comparison/
+```
+
+| 文件 | 怎样查看 |
+| --- | --- |
+| `training_comparison.csv` | 完整模型与四个消融模型在独立测试集上的RMSE、MAE、相关性和排序准确率，直接读取各自训练指标。 |
+| `best_of_n.csv` | 各任务、N值、汇总方式下的原始正确率。完整七任务、五种模型时为560行。 |
+| `accuracy_comparison.csv` | 四组分别对完整模型的比较，共448行；最后一列为“消融组正确率减完整模型正确率”，单位为百分点，负数表示去掉该维度后本次效果下降。 |
+| `status.json` | 汇总是否完整，以及缺失的训练指标或评测结果。缺失项不补成0，汇总不完整时命令返回错误。 |
+
+完整模型对照只读取 `1.4.2` 第一组原始配置对应的新目录，即 `{数据集名}_12_0.8/Qwen3-8B_5000_12_0.8_8192_transformer_prob_multi_dim_causal_hybrid_a0.8_p0.2_l8_h12_d384_dffn1536_r0.25_1e-6_b1/metrics.csv`。使用其指标前会检查该目录的候选与本次共同来源一致。旧目录可以作为候选和熵的来源，但旧评分模型的指标不会被当作本次完整模型对照。
+
+先比较同一个任务、N值和汇总方式下的结果；不要给不同消融组分别挑选最有利的汇总方式。`N=1`时各组只有同一份候选可选，其答案正确率应一致。某个维度去掉后差异很小，只能说明它在其余输入存在时额外贡献有限；本节汇总不自动计算统计显著性。
+
+日志保存在 `internal_time_series/results/eval/logs/ablation_4/{时间戳与进程号}/`：四组训练总日志分别为 `conf.log`、`local_conf_std.log`、`local_conf_slope.log`、`normalized_position.log`，其中包含带 `Fold` 编号的各折训练输出；每折单独的曲线与恢复文件位于各训练目录的 `fold_*/`；评测日志位于本次日志目录的 `{删除的特征名}/{数据集名}.log`。
+
+本节代码在本地核对训练入口保留范围、GPU分配、候选缓存复用、三维checkpoint加载、评分与结果汇总。小样本CPU检查不代表已完成正式5040条训练或32卡40960长度评测；实际显存、耗时和消融结论以目标服务器运行结果为准。
+
+评测同样使用固定任务分区：某任务先结束后，空出的GPU不会自动帮助其他任务或提前运行下一组模型。因此，表中GPU编号表示分配范围，不表示这些卡在整个阶段都持续高利用率。当前代码没有改变batch size、训练损失或TP来提高占用。
+
+#### 3.3.7 更新代码与核对完整性
+
+服务器在仓库上一级目录更新本节代码：
+
+```bash
+git -C internal_time_series pull --ff-only origin main
+```
+
+`ablation/ablation_4/`包含四份独立训练Python、三维评分runtime、数学评测入口、统一运行Python、三个Bash入口和代码依赖清单 `required_files.json`。清单同时列出本节依赖的共享Python、测试和根README；不要只下载三个Bash或四份训练代码。`__pycache__`和 `.pyc`属于Python运行时自动生成的缓存，不作为实验源码发布。
+
+更新后，先执行3.3.2的 `--dry_run` 和 `--stage preflight`，再按顺序启动训练、评测或完整流程。已有训练数据、评测候选、熵缓存和模型权重继续使用服务器上的文件，本次代码更新不会重新生成它们。
 
 > **实验运行顺序到此结束。以下内容用于按需理解、修改或恢复命令，不是需要接着执行的任务。**
 
