@@ -1182,6 +1182,196 @@ bash internal_time_series/scripts/bash/run_phase_count_ablation_40960.sh --stage
 
 日志保存在 `internal_time_series/results/eval/logs/phase_count_ablation/{时间戳与进程号}/{数据集名}_{阶段数}/{评分模型目录名}.log`。任一评测失败后，脚本会停止后续任务并给出日志位置。修复后重跑原命令，既有评测入口会通过 `--resume` 或 `--bon_resume` 继续本次划分的中间结果。只改变 GPU 分配时可以继续原实验；改变阶段数时使用对应的新目录，改变缓存来源或评分模型时使用新的 `--output-root`。
 
+#### 1.4.6 用DS-1.5B重新构造训练数据、训练并进行七个数据集的Best-of-N评测
+
+本节将 1.4 的训练数据生成模型换成 `DeepSeek-R1-Distill-Qwen-1.5B`，再用它生成的轨迹重新训练 Transformer，最后在 DS-1.5B 已生成的候选回答上评测。与 1.4.4 的区别是：本节评分模型也由 DS-1.5B 数据训练，不再使用 Qwen3-8B 数据训练出的 checkpoint。数据与结果目录中统一用 `DS-1.5B` 表示这个模型。
+
+运行前先在仓库上一级目录更新完整代码，以同步本节的数据构造 Bash、合并脚本、训练和评测入口，以及它们依赖的通用模块和提示词文件：
+
+```bash
+git -C internal_time_series pull --ff-only origin main
+```
+
+数据构造和训练参数沿用 1.4.1、1.4.2：同一份固定顺序题库的前 **5040 条**，分五批，每批 1008 条；使用 `original` 划分、目标 phase 数 `12`、熵阈值 `0.8`，训练数据生成与 Monte Carlo 标注的长度上限均为 `8192`，每个选中的 phase 终点续写 `8` 次。训练保留原始配置及六组参数变化，共七组。评测只处理 AIME、MATH、GPQA Diamond、calendar、meeting、logical_deduction_five_objects、causal_judgement 七个任务，长度上限为 `40960`，每题 8 份候选，比较 `N=1、2、4、8`。
+
+下面在 Linux 服务器上使用 1.1 的 Python 环境，所有命令都在 `internal_time_series` 仓库的上一级目录运行。
+
+**（1）确认模型、代码和已有评测缓存**
+
+训练数据生成与 Monte Carlo 标注分别使用 `build_data/1_generate_internal_time_series_with_phases_vllm.py`、`build_data/4_build_phase_prospective_correctness_label_via_monte_carlo.py`，两者均不带 `_qwen` 后缀。判题仍使用 `build_data/2_validate_answer_correctness.py`。
+
+评测入口按模型架构选择，具体如下；这些参数已经写入本节的实验入口，不用手动给每个任务再添加：
+
+| 数据集 | 评测 Python | DS-1.5B 的设置 |
+| --- | --- | --- |
+| AIME、MATH | `internal_time_series/scripts/3_best_of_n_via_phases_scores.py` | 使用不带 `_qwen` 的入口 |
+| GPQA Diamond | `internal_time_series/GPQA/baselines/run_transformer_bon.py` | `--bon_chat_template deepseek_r1_distill_qwen` |
+| calendar、meeting | `internal_time_series/NaturalPlan/evaluate_calendar_scheduling.py`、`internal_time_series/NaturalPlan/evaluate_meeting_planning.py` | `--qwen3_model false` |
+| logical、causal | `internal_time_series/BBH/run_transformer_bon.py` | `--bon_chat_template deepseek_r1_distill_qwen`；任务全名分别为 `logical_deduction_five_objects`、`causal_judgement` |
+
+GPQA、BBH 和 NaturalPlan 还显式指定不带 `_qwen` 的 `3_best_of_n_via_phases_scores.py` 作为底层运行代码。不会向 DeepSeek 入口传入 Qwen3 专用的 thinking 开关。
+
+默认生成模型路径为 `/mnt/wangchenglong/models/DeepSeek-R1-Distill-Qwen-1.5B`。数据构造时，如需换成其他路径，先在当前终端设置：
+
+```bash
+export DS_1_5B_MODEL_PATH=/srv/models/DeepSeek-R1-Distill-Qwen-1.5B
+```
+
+后面评测命令的模型路径通过 `--model-path` 单独指定；若使用默认路径，两处都不用修改。已有 Python 环境还需包含数学判题依赖：
+
+```bash
+python -m pip install pylatexenc==2.10
+```
+
+旧评测缓存从下面七个数据集目录读取。它们应是 DS-1.5B 在 `12_0.8`、长度上限 `40960` 下生成的结果：
+
+```text
+internal_time_series/results/eval/best_of_n_prms/DS-1.5B/{数据集名}_12_0.8/
+```
+
+脚本支持缓存直接放在上述目录中，也支持保留 1.4.4 的以下原始 checkpoint 子文件夹；如果实际放在另一个共同子文件夹中，在 `check` 和 `prepare` 命令末尾增加 `--source-folder 实际子文件夹名`：
+
+```text
+Qwen3-8B_5000_12_0.8_8192_transformer_prob_multi_dim_causal_hybrid_a0.8_p0.2_l8_h12_d384_dffn1536_r0.25_1e-6_b1
+```
+
+这个旧文件夹名记录当时评分模型的来源，不表示候选由 Qwen3-8B 生成。本节只从 `DS-1.5B` 目录取缓存。先检查这些文件是否存在且非空，以及训练代码的损失权重是否符合本节设置：
+
+```bash
+bash internal_time_series/scripts/bash/run_ds_1_5b_12_0_8_experiment.sh --stage check
+```
+
+这一步只检查文件和损失权重，不代表已经核实每题 8 份候选全部完整。评测入口会继续按题目及候选编号读取缓存，缺失的生成或熵计算仍可能需要补跑。
+
+**（2）依次构造五批DS-1.5B训练数据**
+
+五份 Bash 依次完成生成及 phase 划分、判题和 Monte Carlo 标注。生成使用 GPU `0`～`5`，标注使用 GPU `0`～`15`，与 1.4.1 一致，均为 TP=1、每张卡一个 DP。先确认这些卡可用，再逐条运行，上一批成功后再启动下一批：
+
+```bash
+bash internal_time_series/scripts/bash/build_data_1-1008_samples_12_0.8_DS-1.5B.sh
+bash internal_time_series/scripts/bash/build_data_1009-2016_samples_12_0.8_DS-1.5B.sh
+bash internal_time_series/scripts/bash/build_data_2017-3024_samples_12_0.8_DS-1.5B.sh
+bash internal_time_series/scripts/bash/build_data_3025-4032_samples_12_0.8_DS-1.5B.sh
+bash internal_time_series/scripts/bash/build_data_4033-5040_samples_12_0.8_DS-1.5B.sh
+```
+
+每批的 `summary.jsonl`、`steps.jsonl`、`steps_labeled.jsonl` 和 `steps_monte_carlo_details.jsonl` 分别保存在下面根目录的 `shard0_total40`～`shard4_total40` 中：
+
+```text
+internal_time_series/data/train/deepscaler_phases_12_0.8_8192/DS-1.5B/
+```
+
+Monte Carlo 日志和工作文件保存在 `internal_time_series/log/deepscaler_phases_12_0.8_8192/mc_parallel_work_DS-1.5B_shardX_total40/`，其中 `X` 为 0～4。修改 GPU 时，分别修改 Bash 内的 `--gpus` 和 `--gpu_groups`；数据构造中断后的处理方法见 4.1。
+
+**（3）合并五份已标注训练数据**
+
+如果五份 `steps_labeled.jsonl` 仍在各自原始目录中，直接运行：
+
+```bash
+python internal_time_series/build_data/5_merge_ds_1_5b_12_0.8_8192_steps.py
+```
+
+脚本先检查五份文件，每份必须包含 1008 条有效 JSON，再按 shard 0～4 的顺序合并为 5040 条。缺文件、JSON 错误或条数不符时停止。合并文件为：
+
+```text
+internal_time_series/data/train/deepscaler_phases_12_0.8_8192/DS-1.5B/steps_labeled_1-5040.jsonl
+```
+
+如果五份文件已经移到别处，在任意位置新建 `merge` 文件夹，只放入这五份已标注文件，保留各不相同的文件名，然后调用通用合并脚本。将下面路径换成实际位置：
+
+```bash
+mkdir -p /srv/data/merge_ds_1_5b
+python internal_time_series/build_data/5_merge_step_labeled_jsonls.py --folder /srv/data/merge_ds_1_5b --output internal_time_series/data/train/deepscaler_phases_12_0.8_8192/DS-1.5B/steps_labeled_1-5040.jsonl
+```
+
+通用脚本按文件名排序，完成后查看输出总数，应为 **5040 条**。这两种方式都合并 `steps_labeled.jsonl`，已有同名合并输出会被替换。
+
+**（4）七组模型依次训练，每组五折分别放在GPU 0～4**
+
+训练使用 `internal_time_series/scripts/1_train_transformer_regress_phase_correctness_on_multi_dim_multi_source_trajectories_with_hybrid_loss_kford_dpfold.py`。五折分别设置 `--fold_gpu_ids 0 1 2 3 4`，每折独占一张卡并行训练；五折完成后的最终完整数据训练和测试使用 `--refit_gpu_id 0`。七组之间依次执行，上一组完成后再启动下一组，避免多组争用同一批 GPU。
+
+七组参数与 1.4.2 相同：
+
+| 组名 | 相对原始配置的变化 |
+| --- | --- |
+| `original` | 8 层、12 个注意力头、模型维度 384、前馈维度 1536、max_len=2048、dropout=0.25、lr=1e-6、batch_size=1 |
+| `lr2e-6` | lr=2e-6 |
+| `lr5e-6` | lr=5e-6 |
+| `lr5e-7` | lr=5e-7 |
+| `dropout0.3` | dropout=0.3 |
+| `maxlen4096` | max_len=4096 |
+| `d512` | 模型维度 512、8 个注意力头、前馈维度 2048 |
+
+各组均使用五折 GroupKFold、causal Transformer、weight_decay=1e-3、按验证 loss 选择模型；步骤正确率回归项和排序项权重为 `0.8 / 0.2`，其他新增损失项为零。入口会检查实际训练 Python 中的权重，防止沿用其他消融实验的设置。`--max_len` 是评分模型的 step 序列设置，训练数据生成长度上限仍为 `8192`。
+
+先打印七条完整训练命令，确认路径和参数：
+
+```bash
+bash internal_time_series/scripts/bash/run_ds_1_5b_12_0_8_experiment.sh --stage train --dry-run
+```
+
+确认 GPU `0`～`4` 空闲、合并数据已准备好后启动：
+
+```bash
+bash internal_time_series/scripts/bash/run_ds_1_5b_12_0_8_experiment.sh --stage train
+```
+
+各组的 `best_model.pt`、`metrics.json` 和五折训练结果保存在独立目录：
+
+```text
+internal_time_series/results/train/phase_predict/12_0.8_8192/DS-1.5B/DS-1.5B_5000_12_0.8_8192_transformer_prob_multi_dim_causal_hybrid_a0.8_p0.2_{对应组超参数}/
+```
+
+如果训练中断，用同一配置恢复：
+
+```bash
+bash internal_time_series/scripts/bash/run_ds_1_5b_12_0_8_experiment.sh --stage train --resume
+```
+
+**（5）将已有DS-1.5B生成和熵缓存复制到新评测目录**
+
+训练完成后运行：
+
+```bash
+bash internal_time_series/scripts/bash/run_ds_1_5b_12_0_8_experiment.sh --stage prepare
+```
+
+脚本为七组模型、七个任务准备 49 个结果目录，共复制 98 个文件。AIME、MATH 复制 `.generation_tmp.jsonl` 和 `.token_entropies.jsonl`；GPQA、logical、causal 复制 `.bon_generation.jsonl` 和 `.bon_token_entropies.jsonl`；calendar、meeting 复制 `.staging/.bon_generation.jsonl` 和 `.bon_token_entropies.jsonl`，保留各自的相对路径。
+
+只复制生成和 token 熵文件，不复制旧 prepared、旧评分或 metrics。本节会重新构造 `12_0.8` phase 并用 DS-1.5B 数据训练的模型打分。复制前检查全部源文件、目标文件和可用磁盘空间；目标已存在时停止，避免覆盖已经开始的本次评测。复制成功后直接进入下一步，中断恢复评测时不用重复复制。
+
+**（6）使用GPU 0～31，逐组、逐数据集串行评测**
+
+先打印 49 条完整评测命令，确认模型路径、checkpoint、DeepSeek 提示词参数和输出位置：
+
+```bash
+bash internal_time_series/scripts/bash/run_ds_1_5b_12_0_8_experiment.sh --stage eval --dry-run
+```
+
+确认 GPU `0`～`31` 均可用，且所有训练进程已退出，再启动：
+
+```bash
+bash internal_time_series/scripts/bash/run_ds_1_5b_12_0_8_experiment.sh --stage eval
+```
+
+如果模型实际放在其他位置，将模型路径加到评测命令中，例如：
+
+```bash
+bash internal_time_series/scripts/bash/run_ds_1_5b_12_0_8_experiment.sh --stage eval --model-path /srv/models/DeepSeek-R1-Distill-Qwen-1.5B
+```
+
+执行顺序是：先评测 `original` 组的 AIME、MATH、GPQA Diamond、calendar、meeting、logical、causal，再按表中顺序评测下一组。一个数据集成功结束后才启动下一个。每项生成及熵计算配置 TP=1、DP=32，使用 GPU `0`～`31`；小 Transformer 打分沿用 1.4 的 `cuda:0`、scoring_batch_size=128。各项始终启用 `--resume` 或 `--bon_resume`。某项报错后停止后续任务，修复后重跑同一条命令即可继续已有进度。
+
+若只想先验证原始配置，可以在 `train`、`prepare`、`eval` 命令末尾都加 `--configs original`；若只准备和评测一个任务，则在 `check`、`prepare`、`eval` 中都加相同的 `--tasks aime`。默认运行全部七组、七个任务。
+
+每组每个任务的 Best-of-N 结果以其目录下的 `metrics.csv` 为准；GPQA 和 BBH 还会生成 `metrics.json`：
+
+```text
+internal_time_series/results/eval/best_of_n_prms/DS-1.5B/{数据集名}_12_0.8/{本次DS-1.5B训练目录名}/metrics.csv
+```
+
+新训练目录名以 `DS-1.5B_5000_12_0.8_8192_transformer_...` 开头，与旧 Qwen3-8B 评分模型的目录分开。训练和评测日志保存在 `internal_time_series/results/eval/logs/ds_1_5b_12_0_8/{时间戳与进程号}/`；终端会显示当前命令和对应日志路径。
+
 ### 1.5 使用ReProbe UHead进行phase级Best-of-N评测
 
 本节使用 ReProbe 的 UHead 对已有 Qwen3-8B rollout 做 teacher-forcing Forward，为每个 step 计算不确定性分数，再只取 `phase_frontier == 2` 的 step 作为各 phase 的得分，分别使用 `product`、`min`、`mean`、`last` 聚合后进行 `N=1、2、4、8` 的 Best-of-N 评测。AIME 和 MATH 不在本次任务中下载或评测；下面只处理 `calendar`、`causal_judgement`、`gpqa_diamond`、`livecodebench_v6`、`logical_deduction_five_objects`、`meeting` 六个数据集。所有命令都在 `internal_time_series` 仓库的上一级目录运行。
